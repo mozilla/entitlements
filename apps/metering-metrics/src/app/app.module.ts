@@ -19,6 +19,7 @@ import {
   MeteringMetricsService,
   MeteringMetricsSchedulerService,
   MeteringSchedulerService,
+  MeteringStrapiCacheClientProvider,
   MeteringSweepManager,
   MeteringSweepRepository,
   MetricsReportMetrics,
@@ -81,6 +82,7 @@ import { AppService } from './app.service';
     PrometheusServer,
     StatsDProvider,
     StrapiClient,
+    MeteringStrapiCacheClientProvider,
     UsageCountersManager,
   ],
 })

@@ -14,6 +14,7 @@ import {
   MeteringEventsRepository,
   MeteringPubSubClientProvider,
   MeteringRedisClientProvider,
+  MeteringStrapiCacheClientProvider,
   UsageCountersManager,
 } from '@entitlements/metering';
 import {
@@ -52,6 +53,7 @@ import { StatsDProvider } from '@entitlements/shared/metrics/statsd';
     PrometheusServer,
     StatsDProvider,
     StrapiClient,
+    MeteringStrapiCacheClientProvider,
     UsageCountersManager,
   ],
 })
