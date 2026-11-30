@@ -1,36 +1,21 @@
 # CLAUDE.md
 
-Security takes **absolute precedence**. This repository meters usage for Mozilla entitlements and handles relying-party credentials and user identifiers.
+## Rules
 
-## 1) Scope & Writes
-
-- Operate strictly under the repository root; normalize paths; do not follow symlinks outside the repo.
-- **Writes allowed** to working tree; always present a diff for review **before** any staging/commit.
-- Do not modify files adjacent to the requested change; mention issues found but do not fix them.
-- **Ask first** for any command (build/test/install, DB ops, git, services). Do **not** run `git add/commit/push/rebase` unless explicitly told to.
-
-## 2) Non-Negotiables
-
-- **Secrets:** never read/print/summarize/transmit secret files/values; use placeholders (`YOUR_API_KEY_HERE`). The committed root `dev.env` holds local-only defaults; real values belong in `dev.local.env` (gitignored, do not read).
+- **Secrets:** never read/print/summarize/transmit secret files/values; use placeholders (`YOUR_API_KEY_HERE`). The committed root `dev.env` is an exception since it holds local-only defaults; real values belong in `dev.local.env` (gitignored, do not read).
 - **External network:** only with explicit approval to a trusted/documented endpoint.
-- **Pipelines & contracts:** flag breaking API/contract changes, including the metering HTTP API, the Pub/Sub wire event, and the webhook payload and signature.
+- **Pipelines & contracts:** flag breaking API changes, including the metering HTTP API, and the webhook payload and signature. Make sure to call out changes that may affect our cached data in Redis, ClickHouse (requiring migration), or in our pub/sub queue and plan accordingly.
 - **Published migrations:** **NEVER edit** existing ClickHouse migration files under `libs/metering/migrations/clickhouse/`. Add a new forward migration and bump `target-patch.json`. See that directory's README for the schema constraints.
+- **Validation:** you must always validate your changes in localdev prior to calling tasks complete. This involves exercising the changes you made with something such as curl or a playwright browser.
+- **Typecasts:** If you're typecasting, you're doing something wrong. Unless there's a _very_ good reason do _not_ typecast or use `any`. You _must_ confirm with the user in _all cases_ before you typecast _anything_. This requirement can be considered as strict as asking for sudo permissions. No exceptions.
 
-## 3) Do-not-touch paths (no read, no write)
+## Important for This Repo
 
-_Note:_ This list must mirror `.gitignore`. If there is a discrepancy, `.gitignore` is the source of truth.
+- **Performance:** performance is incredibly important in this repo, since this service must serve 10k+ RPS. When planning, reviewing, or writing code, keep performance impact in mind. When doing work that may impact performance, call it out and suggest benchmarking. Remember that performance in localdev will likely be better than on production servers, since production CPUs are slower than localdev.
+- **Metering Durability:** We provide a durable ingestion pipeline that should be reliable and robust. It's important for ingest to continue working even if Redis or ClickHouse are down. Consider failure modes, and recovery. This system gates critical downstream services, and downtime must be avoided.
+- **Counting:** If there's every a potential for error (for instance during failure scenarios), we always aim to under-count rather than over-count. Inaccuracy should be avoided where possible, however.
 
-- **Secrets:** `dev.local.env`, `.env`, `.env.local`, `.env.*.local`, `**/*.env` (except `dev.env`), `secrets.json`, `secret*`, `**/*.gpg`, `.keys`
-- **Dependencies:** `**/node_modules/`
-- **Generated / Artifacts / Runtime / Cache:**
-  `**/dist/**`, `**/.nx/cache/**`, `**/.nx/workspace-data/**`, `**/.eslintcache`, `**/*.tsbuildinfo`,
-  `**/(coverage|artifacts|logs|tmp)/**`, `**/*.log*`, `**/version.json`, `_dev/firebase/.cache`, `_dev/firebase/.config`
-- **Generated, read-only:** `libs/shared/cms/src/__generated__/**`. Regenerate with `nx run shared-cms:codegen`; never hand-edit.
-- **System/Editor:** `.DS_Store`, `Thumbs.db`, swap files, `.idea/`
-
-> If a path matches both allowed and disallowed rules, **Disallowed wins**.
-
-## 4) Repository Layout
+## Repository Layout
 
 Nx monorepo, pnpm, NestJS. Every app is built with webpack into `dist/apps/<app>` and shipped in one production image.
 
@@ -48,7 +33,7 @@ Nx monorepo, pnpm, NestJS. Every app is built with webpack into `dist/apps/<app>
 
 - **Conventions:**
   - **Imports:** use `@entitlements/<path>` aliases from `tsconfig.base.json` (e.g., `@entitlements/shared/error`); avoid deep relative imports across library boundaries.
-  - **Layering:** controller → service → manager → repository/client. Business logic lives in services and managers; controllers stay thin.
+  - **Layering:** controller → service → manager → repository/client. Business logic lives in services and managers; controllers stay thin. Same-layer imports should be avoided. While it is somewhat discouraged, services can depend on other services in special cases. Managers must never depend on other managers, and clients must never depend on other clients.
   - **Tests:** co-located `*.spec.ts`. Integration tests are `*.in.spec.ts` and need local infrastructure.
   - **Config:** `nest-typed-config` classes validated with `class-validator`, loaded from env vars with `__` as the nesting separator (e.g., `METERING_CONFIG__CLICKHOUSE__URL`). Apps never read env files; Docker Compose injects `dev.env` and `dev.local.env`. Don't add root `.env` files: Nx loads them into every task. Each app declares its own `RootConfig` in `apps/<app>/src/config`.
 
@@ -56,9 +41,9 @@ Nx monorepo, pnpm, NestJS. Every app is built with webpack into `dist/apps/<app>
 
 - **Prefer `libs/*` over app-local code** for reusable logic. Apps should only wire modules, config, and entry points.
 - **Avoid partial refactors:** when moving logic, complete the path (call sites, tests, docs).
-- **No duplication:** before adding code, search the repo for existing helpers/types; reuse or consolidate.
+- **Reduce duplication:** before adding code, search the repo for existing helpers/types; reuse or consolidate.
 
-## 5) How to Run
+## How to Run
 
 _Note:_ For authoritative targets, check each project's **`project.json`**.
 
@@ -72,9 +57,7 @@ _Note:_ For authoritative targets, check each project's **`project.json`**.
 - **ClickHouse migrations:** `./dev.sh migrate`, or `nx run metering:migrate-clickhouse` against the env-configured server.
 - **Production image:** `docker build -f Dockerfile.production .`. The image has no default command; deployments run `node dist/apps/<app>/main.js`.
 
-> When asked, show the exact minimal command block you intend to run; wait for approval.
-
-## 6) Commits & Pull Requests
+## Commits & Pull Requests
 
 Keep commits and PRs short and to the point. No superfluous detail.
 
@@ -98,19 +81,17 @@ Closes ENT-37
 fix(deps): add @opentelemetry/semantic-conventions as a runtime dep
 ```
 
-**Pull requests:** the title follows the commit subject format. The body follows `.github/PULL_REQUEST_TEMPLATE.md`, with one or two bullets per section. Open PRs as drafts. Leave the checklist boxes unchecked for the author to tick.
+**Pull requests:** the title follows the commit subject format. The body follows `.github/PULL_REQUEST_TEMPLATE.md`, with one or two bullets per section.
 
-**Releases:** every merge to `main` tags a release from the commit types. `feat` bumps minor, `!` or `BREAKING CHANGE` bumps major, and every other type bumps patch. Patch an older release from an `N.N.x` branch cut from its latest tag.
+**Releases:** we use semantic release - every merge to `main` tags a release from the commit types. `feat` bumps minor, `!` or `BREAKING CHANGE` bumps major, and every other type bumps patch. Patch an older release from an `N.N.x` branch cut from its latest tag. The only thing that qualifies for a breaking change are things that change RP-facing APIs in a breaking manner that is not backwards compatible. Things that do not require action on a relying party's part should not be considered for a major release version.
 
-See section 8 for phrasing.
-
-## 7) Testing Guidelines
+## Testing Guidelines
 
 > Detailed test rules auto-load from `.claude/rules/testing/base.md` for any `*.spec.ts`.
 
 **Shift-left is a golden goal.** Prefer testing business logic at the lowest layer that exercises it. This repo has two layers, cheapest to costliest: unit (`nx test-unit`) and integration (`nx test-integration`, against real ClickHouse and Redis). Controllers should be thin shells; their tests cover wiring (auth, request/response shape, error mapping), not business branches. When a controller has more than ~3 tests differing only in input shape, that's the signal to extract the rule into a pure function and unit-test it directly. Shifting left is not required for every change — but always strive for it, and flag the opportunities to improve.
 
-## 8) Conciseness & Writing Style
+## Conciseness & Writing Style
 
 **Be concise.** Applies to commit messages, PR bodies, Jira tickets, and code comments.
 
