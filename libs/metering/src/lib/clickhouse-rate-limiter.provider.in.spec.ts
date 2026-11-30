@@ -4,6 +4,7 @@
 
 import 'reflect-metadata';
 
+import { Logger } from '@nestjs/common';
 import Redis from 'ioredis';
 import { RateLimiterRedis } from 'rate-limiter-flexible';
 import { z } from 'zod';
@@ -64,7 +65,8 @@ describe('ClickHouse rate limiters against a real Redis', () => {
           points: 1,
           duration: 60,
         }),
-      }
+      },
+      new Logger()
     );
   }
 

@@ -3,7 +3,8 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import type { PubSub, Topic } from '@google-cloud/pubsub';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { LoggerService } from '@nestjs/common';
 
 import {
   StatsDService,
@@ -25,7 +26,8 @@ export class MeteringPublisherManager {
   constructor(
     meteringPubSubConfig: MeteringPubSubConfig,
     @Inject(MeteringPubSubClient) pubsub: PubSub,
-    @Inject(StatsDService) private readonly statsd: StatsD
+    @Inject(StatsDService) private readonly statsd: StatsD,
+    @Inject(Logger) private readonly logger: LoggerService
   ) {
     this.topic = pubsub.topic(meteringPubSubConfig.topicName, {
       batching: {
@@ -41,8 +43,10 @@ export class MeteringPublisherManager {
       await this.topic.publishMessage({ json: event });
       this.statsd.increment('metering.publisher.published');
     } catch (err) {
+      const error = toError(err);
       this.statsd.increment('metering.publisher.publish_error');
-      throw new PublishError(toError(err));
+      this.logger.warn(error);
+      throw new PublishError(error);
     }
   }
 }

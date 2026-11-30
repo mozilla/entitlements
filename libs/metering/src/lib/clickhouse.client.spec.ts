@@ -4,6 +4,7 @@
 
 import 'reflect-metadata';
 
+import { Logger } from '@nestjs/common';
 import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { z } from 'zod';
 
@@ -25,6 +26,8 @@ describe('ClickHouseClient', () => {
   let fetchMock: jest.SpyInstance;
   let statsd: StatsD;
   let increment: jest.SpyInstance;
+  let logger: Logger;
+  let warn: jest.SpyInstance;
   let rateLimiters: ClickHouseRateLimiters;
 
   const config: ClickHouseConfig = {
@@ -60,6 +63,8 @@ describe('ClickHouseClient', () => {
     fetchMock = jest.spyOn(global, 'fetch');
     statsd = new StatsD({ mock: true });
     increment = jest.spyOn(statsd, 'increment');
+    logger = new Logger();
+    warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
     rateLimiters = {
       read: new RateLimiterMemory({
         points: config.maxReadsPerSecond,
@@ -74,7 +79,7 @@ describe('ClickHouseClient', () => {
         duration: 60,
       }),
     };
-    client = new ClickHouseClient(config, statsd, rateLimiters);
+    client = new ClickHouseClient(config, statsd, rateLimiters, logger);
   });
 
   afterEach(() => {
@@ -162,7 +167,8 @@ describe('ClickHouseClient', () => {
           password: undefined,
         },
         statsd,
-        rateLimiters
+        rateLimiters,
+        logger
       );
 
       await noPassword.query({ sql: 'SELECT 1', rowSchema });
@@ -408,6 +414,26 @@ describe('ClickHouseClient', () => {
         'metering.clickhouse.limiter_error',
         { operation: 'query', budget: 'read' }
       );
+    });
+
+    it('logs a limiter store failure as a warning', async () => {
+      const failure = new Error('redis unavailable');
+      jest.spyOn(rateLimiters.read, 'consume').mockRejectedValue(failure);
+
+      await expect(
+        client.query({ sql: 'SELECT 1', rowSchema })
+      ).rejects.toThrow(ClickHouseRateLimitError);
+
+      expect(warn).toHaveBeenCalledWith(failure);
+    });
+
+    it('does not log a rate limit rejection', async () => {
+      await spendReadBudget();
+
+      await expect(
+        client.query({ sql: 'SELECT 1', rowSchema })
+      ).rejects.toThrow(ClickHouseRateLimitError);
+      expect(warn).not.toHaveBeenCalled();
     });
 
     it('draws streams from the read budget', async () => {

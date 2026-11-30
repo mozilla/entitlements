@@ -4,6 +4,7 @@
 
 import 'reflect-metadata';
 
+import { Logger } from '@nestjs/common';
 import { z } from 'zod';
 
 import { StatsD } from '@entitlements/shared/metrics/statsd';
@@ -260,7 +261,8 @@ describeClickHouse('MeteringEventsManager against a real ClickHouse', () => {
             maxBytesBeforeExternalGroupBy: 1,
           },
           new StatsD({ mock: true }),
-          integrationClickHouseRateLimiters()
+          integrationClickHouseRateLimiters(),
+          new Logger()
         )
       )
     );
