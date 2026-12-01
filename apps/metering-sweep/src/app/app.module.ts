@@ -22,9 +22,6 @@ import {
   MeteringWebhookManager,
   UsageCountersManager,
   UsageGrantsManager,
-  UsageRefillManager,
-  UsageRefillRepository,
-  UsageRefillService,
 } from '@entitlements/metering';
 import {
   MeteringConfigurationManager,
@@ -75,9 +72,6 @@ import { AppService } from './app.service';
     StrapiClient,
     UsageCountersManager,
     UsageGrantsManager,
-    UsageRefillManager,
-    UsageRefillRepository,
-    UsageRefillService,
   ],
 })
 export class AppModule implements OnApplicationShutdown {

@@ -11,7 +11,6 @@ import {
 } from '@nestjs/common';
 import { OnOneInstance, WithoutOverlapping } from '@nestjs/locks';
 import { Cron } from '@nestjs/schedule';
-import * as Sentry from '@sentry/nestjs';
 
 import { MeteringSweepSchedulerConfig } from './metering-scheduler.config';
 import {
@@ -19,7 +18,6 @@ import {
   SCHEDULED_AT_BOOTSTRAP,
 } from './metering-scheduler.service';
 import { MeteringSweepService } from './metering-sweep.service';
-import { UsageRefillService } from './usage-refill.service';
 
 @Injectable()
 export class MeteringSweepSchedulerService implements OnApplicationBootstrap {
@@ -27,7 +25,6 @@ export class MeteringSweepSchedulerService implements OnApplicationBootstrap {
     private readonly meteringSweepSchedulerConfig: MeteringSweepSchedulerConfig,
     private readonly meteringSchedulerService: MeteringSchedulerService,
     private readonly meteringSweepService: MeteringSweepService,
-    private readonly usageRefillService: UsageRefillService,
     @Inject(Logger) private readonly logger: LoggerService
   ) {}
 
@@ -47,25 +44,12 @@ export class MeteringSweepSchedulerService implements OnApplicationBootstrap {
   })
   async sweep(): Promise<void> {
     await this.meteringSchedulerService.run('sweep', async () => {
-      const refilled = await this.refillUsageCounters();
       const result = await this.meteringSweepService.sweepAll();
       this.logger.log(
         `Swept ${result.total} meters: ${result.held} held, ${result.failed} failed`,
         'MeteringScheduler'
       );
-      return result.failed > 0 || !refilled ? 'failed' : 'ok';
+      return result.failed > 0 ? 'failed' : 'ok';
     });
-  }
-
-  private async refillUsageCounters(): Promise<boolean> {
-    try {
-      const outcome = await this.usageRefillService.refillIfNeeded();
-      this.logger.log(`Usage refill outcome: ${outcome}`, 'UsageRefill');
-      return true;
-    } catch (err) {
-      Sentry.captureException(err);
-      this.logger.error(err, undefined, 'UsageRefill');
-      return false;
-    }
   }
 }

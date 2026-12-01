@@ -24,8 +24,9 @@ Locally, `./dev.sh up` runs migrations through the `clickhouse-migrate` compose 
 - The `events` sort key `(client_id, slug, subject, event_time, event_id_hash)` can't be changed without rewriting the table.
 - `events` must stay partitioned by month. Parts can't merge across partitions, and a monthly usage window needs to read from as few parts as possible.
 - Duplicates are dropped at ingest. `ReplacingMergeTree` on `events` is only a safety net and reads must not rely on it.
-- Retention is 90 days on every table. Change all of them together.
-- Leave `ttl_only_drop_parts` off, otherwise expiry lags by up to a month.
+- Retention is 90 days on every table except `events_by_ingest`. Change all of them together.
+- `events_by_ingest` keeps 3 days of `(ingested_at, client_id, event_id_hash)` sorted by `ingested_at`, filled by `events_by_ingest_mv`. The dedupe refill reads it because `events` can't be pruned by `ingested_at`. Its 3 days must cover `MeteringRedisConfig.dedupeTtlSeconds`.
+- Leave `ttl_only_drop_parts` off on the tables partitioned by month, otherwise expiry lags by up to a month. `events_by_ingest` turns it on, because it is partitioned by day.
 - Reads must run under `ClickHouseConfig.maxMemoryUsageBytes`. A single unbounded query can take the server down.
 - Read `sessions` with `max(session_start)`. It's a `ReplacingMergeTree` and may hold more than one row per subject until merged.
 - Integration tests must anchor timestamps to the current time (`anchoredClock()` in `src/testing.ts`), otherwise TTL deletes the fixtures once they age past 90 days.

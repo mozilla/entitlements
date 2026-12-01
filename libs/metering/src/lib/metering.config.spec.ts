@@ -8,7 +8,10 @@ import { plainToClass } from 'class-transformer';
 import { validateSync } from 'class-validator';
 
 import { MeteringConfig } from './metering.config';
-import { MIN_DEDUPE_TTL_SECONDS } from './metering.constants';
+import {
+  MAX_DEDUPE_TTL_SECONDS,
+  MIN_DEDUPE_TTL_SECONDS,
+} from './metering.constants';
 
 function validateConfig(raw: Record<string, unknown>) {
   const config = plainToClass(MeteringConfig, raw, {
@@ -85,9 +88,18 @@ describe('MeteringConfig', () => {
     expect(config.usageCounters).toEqual({
       refillTimeoutSeconds: 900,
       ingestPauseSettleMs: 20_000,
-      ingestPauseTtlSeconds: 3600,
+      ingestPauseTtlSeconds: 300,
       repairMarginMs: 300_000,
       refillBatchSize: 5_000,
+      refillRowsPerUnit: 5_000_000,
+      refillMaxUnitsPerMeter: 64,
+      refillConcurrencyWhileQueriesUseClickHouse: 4,
+      refillWorkers: 4,
+      refillConcurrencyWhileQueriesUseRedis: 2,
+      refillUnitMaxTries: 3,
+      refillRetryBackoffMs: 1_000,
+      refillMaxDurationSeconds: 10_800,
+      refillProgressTtlSeconds: 21_600,
     });
   });
 
@@ -141,6 +153,17 @@ describe('MeteringConfig', () => {
       redis: {
         ...validRedis,
         dedupeTtlSeconds: String(MIN_DEDUPE_TTL_SECONDS - 1),
+      },
+    });
+    expect(errors.length).toBeGreaterThan(0);
+  });
+
+  it('rejects a dedupe TTL longer than events_by_ingest keeps events', () => {
+    const { errors } = validateConfig({
+      ...base,
+      redis: {
+        ...validRedis,
+        dedupeTtlSeconds: String(MAX_DEDUPE_TTL_SECONDS + 1),
       },
     });
     expect(errors.length).toBeGreaterThan(0);

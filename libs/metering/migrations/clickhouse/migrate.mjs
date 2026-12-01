@@ -3,6 +3,8 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,6 +19,29 @@ const database =
 
 const migrationsDir = path.dirname(fileURLToPath(import.meta.url));
 
+function post(target, headers, body) {
+  const transport = target.protocol === 'https:' ? https : http;
+  return new Promise((resolve, reject) => {
+    const request = transport.request(
+      target,
+      { method: 'POST', headers },
+      (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('error', reject);
+        response.on('end', () =>
+          resolve({
+            status: response.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString('utf8'),
+          })
+        );
+      }
+    );
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
 async function run(sql, opts = {}) {
   const target = new URL(url);
   if (opts.database) {
@@ -29,10 +54,9 @@ async function run(sql, opts = {}) {
   if (password) {
     headers['X-ClickHouse-Key'] = password;
   }
-  const response = await fetch(target, { method: 'POST', headers, body: sql });
-  const body = await response.text();
-  if (!response.ok) {
-    throw new Error(`ClickHouse responded ${response.status}: ${body.trim()}`);
+  const { status, body } = await post(target, headers, sql);
+  if (status < 200 || status >= 300) {
+    throw new Error(`ClickHouse responded ${status}: ${body.trim()}`);
   }
   return body;
 }

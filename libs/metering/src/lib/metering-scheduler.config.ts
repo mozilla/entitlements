@@ -33,3 +33,8 @@ export class MeteringMetricsSchedulerConfig {
   @IsCronExpression()
   public readonly cron: string = CronExpression.EVERY_5_MINUTES;
 }
+
+export class MeteringRefillSchedulerConfig {
+  @IsCronExpression()
+  public readonly cron: string = CronExpression.EVERY_MINUTE;
+}

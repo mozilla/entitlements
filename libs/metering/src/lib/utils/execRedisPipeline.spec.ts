@@ -33,6 +33,20 @@ describe('execRedisPipeline', () => {
     ).rejects.toThrow(UsageCountersError);
   });
 
+  it('maps a pipeline that outlives its timeout through the failure factory', async () => {
+    jest.useFakeTimers();
+    const pipeline = {
+      ...recordingRedisPipeline([], []),
+      exec: () => new Promise<Array<[Error | null, unknown]>>(() => undefined),
+    };
+
+    const result = execRedisPipeline(pipeline, toFailure, 1_000);
+    jest.advanceTimersByTime(1_000);
+
+    await expect(result).rejects.toThrow(UsageCountersError);
+    jest.useRealTimers();
+  });
+
   it('maps the first per-command error through the failure factory', async () => {
     const pipeline = recordingRedisPipeline(
       [

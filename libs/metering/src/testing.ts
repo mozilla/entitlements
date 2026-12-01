@@ -12,6 +12,7 @@ import { StatsD } from '@entitlements/shared/metrics/statsd';
 import { ClickHouseClient } from './lib/clickhouse.client';
 import { ClickHouseConfig } from './lib/clickhouse.config';
 import {
+  EVENTS_BY_INGEST_TABLE,
   EVENTS_TABLE,
   NOTIFICATIONS_TABLE,
   SESSIONS_TABLE,
@@ -107,6 +108,7 @@ export async function truncateMeteringTables(
 ): Promise<void> {
   for (const table of [
     EVENTS_TABLE,
+    EVENTS_BY_INGEST_TABLE,
     NOTIFICATIONS_TABLE,
     SESSIONS_TABLE,
     WATERMARKS_TABLE,

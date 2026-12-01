@@ -20,7 +20,7 @@ export class MeteringUsageCountersConfig {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  public readonly ingestPauseTtlSeconds: number = 3600;
+  public readonly ingestPauseTtlSeconds: number = 300;
 
   @Type(() => Number)
   @IsInt()
@@ -31,14 +31,68 @@ export class MeteringUsageCountersConfig {
   @IsInt()
   @Min(1)
   public readonly refillBatchSize: number = 5_000;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly refillRowsPerUnit: number = 5_000_000;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly refillMaxUnitsPerMeter: number = 64;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly refillConcurrencyWhileQueriesUseClickHouse: number = 4;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  public readonly refillWorkers: number = 4;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly refillConcurrencyWhileQueriesUseRedis: number = 2;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly refillUnitMaxTries: number = 3;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  public readonly refillRetryBackoffMs: number = 1_000;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly refillMaxDurationSeconds: number = 10_800;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly refillProgressTtlSeconds: number = 21_600;
 }
 
 export const MockMeteringUsageCountersConfig = {
   refillTimeoutSeconds: 900,
   ingestPauseSettleMs: 0,
-  ingestPauseTtlSeconds: 3600,
+  ingestPauseTtlSeconds: 300,
   repairMarginMs: 300_000,
   refillBatchSize: 2,
+  refillRowsPerUnit: 5_000_000,
+  refillMaxUnitsPerMeter: 64,
+  refillConcurrencyWhileQueriesUseClickHouse: 4,
+  refillWorkers: 0,
+  refillConcurrencyWhileQueriesUseRedis: 2,
+  refillUnitMaxTries: 3,
+  refillRetryBackoffMs: 0,
+  refillMaxDurationSeconds: 10_800,
+  refillProgressTtlSeconds: 21_600,
 } satisfies MeteringUsageCountersConfig;
 
 export const MockMeteringUsageCountersConfigProvider = {

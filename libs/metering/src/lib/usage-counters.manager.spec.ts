@@ -17,6 +17,7 @@ import { MeteringRedisClient } from './metering-redis.provider';
 import { UsageCountersError } from './metering.error';
 import type { CounterWrites, MeteringRedis } from './metering.types';
 import { UsageCountersManager } from './usage-counters.manager';
+import type { RefillProgress } from './utils/refillUnits';
 
 const KEY = { clientId: 'vpn', slug: 'chat', subject: 'user-1' };
 const NOW = new Date('2026-11-05T13:37:00.000Z');
@@ -75,6 +76,7 @@ describe('UsageCountersManager', () => {
       it('sums the day fields of the month', async () => {
         replyWith([
           [null, POPULATED],
+          [null, null],
           [null, ['3', null, '4']],
         ]);
 
@@ -91,9 +93,10 @@ describe('UsageCountersManager', () => {
         });
       });
 
-      it('reads the readiness marker and every day of the month in one round trip', async () => {
+      it('reads both readiness markers and every day of the month in one round trip', async () => {
         replyWith([
           [null, POPULATED],
+          [null, null],
           [null, []],
         ]);
 
@@ -104,13 +107,13 @@ describe('UsageCountersManager', () => {
         );
 
         expect(redis.pipeline).toHaveBeenCalledTimes(1);
-        expect(commands[0]).toEqual({
-          command: 'get',
-          args: ['redis-fully-populated'],
-        });
-        expect(commands[1].command).toBe('hmget');
-        expect(commands[1].args).toHaveLength(31);
-        expect(commands[1].args.slice(0, 3)).toEqual([
+        expect(commands.slice(0, 2)).toEqual([
+          { command: 'get', args: ['redis-counters-populated'] },
+          { command: 'get', args: ['redis-fully-populated'] },
+        ]);
+        expect(commands[2].command).toBe('hmget');
+        expect(commands[2].args).toHaveLength(31);
+        expect(commands[2].args.slice(0, 3)).toEqual([
           'usage-days:["vpn","chat","user-1","2026-11"]',
           'd1',
           'd2',
@@ -120,6 +123,7 @@ describe('UsageCountersManager', () => {
       it('returns zero usage for a subject with no counters', async () => {
         replyWith([
           [null, POPULATED],
+          [null, null],
           [null, [null, null]],
         ]);
 
@@ -132,8 +136,9 @@ describe('UsageCountersManager', () => {
         expect(result?.usage).toBe(0);
       });
 
-      it('returns undefined while Redis is not fully populated', async () => {
+      it('returns undefined while neither readiness marker is set', async () => {
         replyWith([
+          [null, null],
           [null, null],
           [null, ['3']],
         ]);
@@ -146,12 +151,29 @@ describe('UsageCountersManager', () => {
           )
         ).resolves.toBeUndefined();
       });
+
+      it('reads the counters when only the marker of older pods is set', async () => {
+        replyWith([
+          [null, null],
+          [null, POPULATED],
+          [null, ['3']],
+        ]);
+
+        const result = await manager.findWindowUsage(
+          KEY,
+          { kind: 'calendar', period: 'daily' },
+          NOW
+        );
+
+        expect(result?.usage).toBe(3);
+      });
     });
 
     describe('sliding windows', () => {
       it('sums the hour fields of the window', async () => {
         replyWith([
           [null, POPULATED],
+          [null, null],
           [null, ['1', '2', null, '4', '5']],
         ]);
 
@@ -166,7 +188,7 @@ describe('UsageCountersManager', () => {
           windowStart: new Date('2026-11-05T09:00:00.000Z'),
           windowEnd: new Date('2026-11-05T14:00:00.000Z'),
         });
-        expect(commands[1]).toEqual({
+        expect(commands[2]).toEqual({
           command: 'hmget',
           args: [
             'usage-hours:["vpn","chat","user-1","2026-11-05"]',
@@ -185,6 +207,7 @@ describe('UsageCountersManager', () => {
         const start = Date.parse('2026-11-05T12:00:00.000Z');
         replyWith([
           [null, POPULATED],
+          [null, null],
           [null, [String(start), '9']],
         ]);
 
@@ -199,7 +222,7 @@ describe('UsageCountersManager', () => {
           windowStart: new Date(start),
           windowEnd: new Date(start + SESSION_DURATION_MS),
         });
-        expect(commands[1]).toEqual({
+        expect(commands[2]).toEqual({
           command: 'hmget',
           args: ['session:["vpn","chat","user-1"]', 'start', 'usage'],
         });
@@ -209,6 +232,7 @@ describe('UsageCountersManager', () => {
         const start = Date.parse('2026-11-05T06:00:00.000Z');
         replyWith([
           [null, POPULATED],
+          [null, null],
           [null, [String(start), '9']],
         ]);
 
@@ -228,6 +252,7 @@ describe('UsageCountersManager', () => {
       it('returns an empty window starting now when the subject has no session', async () => {
         replyWith([
           [null, POPULATED],
+          [null, null],
           [null, [null, null]],
         ]);
 
@@ -241,8 +266,9 @@ describe('UsageCountersManager', () => {
         expect(result?.windowStart).toEqual(NOW);
       });
 
-      it('returns undefined while Redis is not fully populated', async () => {
+      it('returns undefined while neither readiness marker is set', async () => {
         replyWith([
+          [null, null],
           [null, null],
           [null, [null, null]],
         ]);
@@ -318,67 +344,73 @@ describe('UsageCountersManager', () => {
       redis.info.mockResolvedValue(`# Server\r\nrun_id:${RUN_ID}\r\n`);
     });
 
-    it('allows ingest when Redis is fully populated, not paused, and has the recorded run id', async () => {
+    function markers(
+      counters: string | null,
+      dedupe: string | null,
+      fully: string | null,
+      paused: string | null,
+      runId: string | null
+    ): void {
       replyWith([
-        [null, POPULATED],
-        [null, null],
-        [null, RUN_ID],
+        [null, counters],
+        [null, dedupe],
+        [null, fully],
+        [null, paused],
+        [null, runId],
       ]);
+    }
+
+    it('allows ingest when counters and dedupe keys are populated, not paused, and the run id is recorded', async () => {
+      markers(POPULATED, POPULATED, null, null, RUN_ID);
 
       await expect(manager.isIngestAllowed()).resolves.toBe(true);
     });
 
-    it('refuses ingest while Redis is not fully populated', async () => {
-      replyWith([
-        [null, null],
-        [null, null],
-        [null, null],
-      ]);
+    it('allows ingest when only the marker of older pods is set', async () => {
+      markers(null, null, POPULATED, null, RUN_ID);
+
+      await expect(manager.isIngestAllowed()).resolves.toBe(true);
+    });
+
+    it('refuses ingest while only the counters are populated', async () => {
+      markers(POPULATED, null, null, null, RUN_ID);
+
+      await expect(manager.isIngestAllowed()).resolves.toBe(false);
+    });
+
+    it('refuses ingest while Redis is not populated', async () => {
+      markers(null, null, null, null, null);
 
       await expect(manager.isIngestAllowed()).resolves.toBe(false);
     });
 
     it('refuses ingest while a refill has paused it', async () => {
-      replyWith([
-        [null, POPULATED],
-        [null, '2026-05-15T12:01:00.000Z'],
-        [null, RUN_ID],
-      ]);
+      markers(POPULATED, POPULATED, null, '2026-05-15T12:01:00.000Z', RUN_ID);
 
       await expect(manager.isIngestAllowed()).resolves.toBe(false);
     });
 
     it('refuses ingest when the Redis run id differs from the recorded one, as after a failover', async () => {
-      replyWith([
-        [null, POPULATED],
-        [null, null],
-        [null, 'old-run-id'],
-      ]);
+      markers(POPULATED, POPULATED, null, null, 'old-run-id');
 
       await expect(manager.isIngestAllowed()).resolves.toBe(false);
     });
 
     it('refuses ingest when INFO server has no run id', async () => {
       redis.info.mockResolvedValue('# Server\r\nredis_version:7.2.17\r\n');
-      replyWith([
-        [null, POPULATED],
-        [null, null],
-        [null, RUN_ID],
-      ]);
+      markers(POPULATED, POPULATED, null, null, RUN_ID);
 
       await expect(manager.isIngestAllowed()).resolves.toBe(false);
     });
 
-    it('reads the three markers in one round trip', async () => {
-      replyWith([
-        [null, null],
-        [null, null],
-        [null, null],
-      ]);
+    it('reads the markers in one round trip', async () => {
+      markers(null, null, null, null, null);
 
       await manager.isIngestAllowed();
 
       expect(commands).toEqual([
+        { command: 'get', args: ['redis-counters-populated'] },
+        { command: 'get', args: ['redis-dedupe-populated'] },
         { command: 'get', args: ['redis-fully-populated'] },
         { command: 'get', args: ['ingest-paused'] },
         { command: 'get', args: ['redis-run-id'] },
@@ -386,11 +418,7 @@ describe('UsageCountersManager', () => {
     });
 
     it('reads the run id from INFO server', async () => {
-      replyWith([
-        [null, null],
-        [null, null],
-        [null, null],
-      ]);
+      markers(null, null, null, null, null);
 
       await manager.isIngestAllowed();
 
@@ -409,11 +437,7 @@ describe('UsageCountersManager', () => {
 
     it('wraps a rejected INFO in UsageCountersError', async () => {
       redis.info.mockRejectedValue(new Error('connection closed'));
-      replyWith([
-        [null, POPULATED],
-        [null, null],
-        [null, RUN_ID],
-      ]);
+      markers(POPULATED, POPULATED, null, null, RUN_ID);
 
       await expect(manager.isIngestAllowed()).rejects.toThrow(
         UsageCountersError
@@ -654,15 +678,37 @@ describe('UsageCountersManager', () => {
   describe('findPopulationState', () => {
     it('reads the markers', async () => {
       replyWith([
-        [null, POPULATED],
+        [null, 'abc123'],
+        [null, null],
+        [null, null],
         [null, 'abc123'],
         [null, '2026-11-05T13:36:00.000Z'],
       ]);
 
       await expect(manager.findPopulationState()).resolves.toEqual({
-        fullyPopulated: true,
+        countersPopulated: true,
+        countersRunId: 'abc123',
+        dedupePopulated: false,
         runId: 'abc123',
         checkedAt: new Date('2026-11-05T13:36:00.000Z'),
+      });
+    });
+
+    it('treats the marker of older pods as both counters and dedupe keys populated', async () => {
+      replyWith([
+        [null, null],
+        [null, null],
+        [null, POPULATED],
+        [null, 'abc123'],
+        [null, null],
+      ]);
+
+      await expect(manager.findPopulationState()).resolves.toEqual({
+        countersPopulated: true,
+        countersRunId: null,
+        dedupePopulated: true,
+        runId: 'abc123',
+        checkedAt: null,
       });
     });
 
@@ -671,10 +717,14 @@ describe('UsageCountersManager', () => {
         [null, null],
         [null, null],
         [null, null],
+        [null, null],
+        [null, null],
       ]);
 
       await expect(manager.findPopulationState()).resolves.toEqual({
-        fullyPopulated: false,
+        countersPopulated: false,
+        countersRunId: null,
+        dedupePopulated: false,
         runId: null,
         checkedAt: null,
       });
@@ -746,8 +796,20 @@ describe('UsageCountersManager', () => {
       expect(commands).toEqual([{ command: 'del', args: ['ingest-paused'] }]);
     });
 
-    it('marks Redis fully populated together with the run id and check time', async () => {
+    it('marks the counters populated with the run id they were built in', async () => {
+      replyWith([[null, 'OK']]);
+
+      await manager.markCountersPopulated('abc123');
+
+      expect(commands).toEqual([
+        { command: 'set', args: ['redis-counters-populated', 'abc123'] },
+      ]);
+    });
+
+    it('marks Redis fully populated for current and older pods together with the run id and check time', async () => {
       replyWith([
+        [null, 'OK'],
+        [null, 'OK'],
         [null, 'OK'],
         [null, 'OK'],
         [null, 'OK'],
@@ -756,6 +818,11 @@ describe('UsageCountersManager', () => {
       await manager.markFullyPopulated('abc123', NOW);
 
       expect(commands).toEqual([
+        { command: 'set', args: ['redis-counters-populated', 'abc123'] },
+        {
+          command: 'set',
+          args: ['redis-dedupe-populated', NOW.toISOString()],
+        },
         { command: 'set', args: ['redis-fully-populated', NOW.toISOString()] },
         { command: 'set', args: ['redis-run-id', 'abc123'] },
         { command: 'set', args: ['redis-checked-at', NOW.toISOString()] },
@@ -782,6 +849,64 @@ describe('UsageCountersManager', () => {
       );
 
       await expect(manager.resumeIngest()).rejects.toThrow(UsageCountersError);
+    });
+  });
+
+  describe('refill progress', () => {
+    const PROGRESS: RefillProgress = {
+      id: 'progress-1',
+      mode: 'refill',
+      runId: 'abc123',
+      startedAtMs: NOW.getTime(),
+      touchedSinceMs: null,
+      dedupeSinceMs: NOW.getTime() - 90_000_000,
+      subjectBounds: { '["vpn","chat"]': ['user-m'] },
+      finishedUnits: ['dedupe:1'],
+    };
+
+    it('records the progress with a TTL', async () => {
+      replyWith([[null, 'OK']]);
+
+      await manager.recordRefillProgress(PROGRESS, 21_600);
+
+      expect(commands).toEqual([
+        {
+          command: 'set',
+          args: ['refill-progress', JSON.stringify(PROGRESS), 'EX', 21_600],
+        },
+      ]);
+    });
+
+    it('reads back recorded progress', async () => {
+      replyWith([[null, JSON.stringify(PROGRESS)]]);
+
+      await expect(manager.findRefillProgress()).resolves.toEqual(PROGRESS);
+    });
+
+    it('returns null when there is no progress', async () => {
+      replyWith([[null, null]]);
+
+      await expect(manager.findRefillProgress()).resolves.toBeNull();
+    });
+
+    it('returns null for progress that does not match its schema', async () => {
+      replyWith([[null, JSON.stringify({ id: 'progress-1' })]]);
+
+      await expect(manager.findRefillProgress()).resolves.toBeNull();
+    });
+
+    it('returns null for progress that is not JSON', async () => {
+      replyWith([[null, 'not json']]);
+
+      await expect(manager.findRefillProgress()).resolves.toBeNull();
+    });
+
+    it('clears the progress', async () => {
+      replyWith([[null, 1]]);
+
+      await manager.clearRefillProgress();
+
+      expect(commands).toEqual([{ command: 'del', args: ['refill-progress'] }]);
     });
   });
 

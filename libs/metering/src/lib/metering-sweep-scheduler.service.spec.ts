@@ -7,7 +7,6 @@ import type { LoggerService } from '@nestjs/common';
 import { InMemoryLockStore, LocksModule, LocksStorage } from '@nestjs/locks';
 import { ScheduleModule, SchedulerRegistry } from '@nestjs/schedule';
 import { Test, type TestingModule } from '@nestjs/testing';
-import * as Sentry from '@sentry/nestjs';
 
 import {
   StatsDService,
@@ -18,7 +17,6 @@ import { MeteringSweepSchedulerConfig } from './metering-scheduler.config';
 import { MeteringSchedulerService } from './metering-scheduler.service';
 import { MeteringSweepSchedulerService } from './metering-sweep-scheduler.service';
 import { MeteringSweepService } from './metering-sweep.service';
-import { UsageRefillService } from './usage-refill.service';
 import type { SweepAllResult } from './metering.types';
 
 jest.mock('@nestjs/schedule', () =>
@@ -26,10 +24,6 @@ jest.mock('@nestjs/schedule', () =>
     .requireActual('../testing')
     .withSentryCronWrapper(jest.requireActual('@nestjs/schedule'))
 );
-
-jest.mock('@sentry/nestjs', () => ({
-  captureException: jest.fn(),
-}));
 
 const SWEEP_RESULT: SweepAllResult = { total: 3, held: 1, failed: 0 };
 const OTHER_INSTANCE = 'other-instance';
@@ -41,7 +35,6 @@ describe('MeteringSweepSchedulerService', () => {
   let service: MeteringSweepSchedulerService;
   let store: InMemoryLockStore;
   let sweepService: jest.Mocked<Pick<MeteringSweepService, 'sweepAll'>>;
-  let refillService: jest.Mocked<Pick<UsageRefillService, 'refillIfNeeded'>>;
   let statsd: jest.Mocked<Pick<StatsD, 'increment'>>;
   let logger: jest.Mocked<
     Pick<LoggerService, 'error' | 'log' | 'warn' | 'debug'>
@@ -57,7 +50,6 @@ describe('MeteringSweepSchedulerService', () => {
         MeteringSchedulerService,
         { provide: MeteringSweepSchedulerConfig, useValue: config },
         { provide: MeteringSweepService, useValue: sweepService },
-        { provide: UsageRefillService, useValue: refillService },
         { provide: StatsDService, useValue: statsd },
         { provide: Logger, useValue: logger },
       ],
@@ -71,7 +63,6 @@ describe('MeteringSweepSchedulerService', () => {
     jest.clearAllMocks();
     store = new InMemoryLockStore();
     sweepService = { sweepAll: jest.fn().mockResolvedValue(SWEEP_RESULT) };
-    refillService = { refillIfNeeded: jest.fn().mockResolvedValue('checked') };
     statsd = { increment: jest.fn() };
     logger = {
       error: jest.fn(),
@@ -110,33 +101,6 @@ describe('MeteringSweepSchedulerService', () => {
   describe('sweep', () => {
     beforeEach(async () => {
       await start();
-    });
-
-    it('refills the usage counters before sweeping', async () => {
-      const calls: string[] = [];
-      refillService.refillIfNeeded.mockImplementation(async () => {
-        calls.push('refill');
-        return 'checked';
-      });
-      sweepService.sweepAll.mockImplementation(async () => {
-        calls.push('sweep');
-        return SWEEP_RESULT;
-      });
-
-      await service.sweep();
-
-      expect(calls).toEqual(['refill', 'sweep']);
-    });
-
-    it('logs the refill outcome', async () => {
-      refillService.refillIfNeeded.mockResolvedValue('refilled');
-
-      await service.sweep();
-
-      expect(logger.log).toHaveBeenCalledWith(
-        'Usage refill outcome: refilled',
-        'UsageRefill'
-      );
     });
 
     it('logs a summary of the sweep', async () => {
@@ -184,54 +148,9 @@ describe('MeteringSweepSchedulerService', () => {
       expect(store.peek('sweep')).toBeUndefined();
     });
 
-    describe('when the refill fails', () => {
-      const failure = new Error('Redis unavailable');
-
-      beforeEach(() => {
-        refillService.refillIfNeeded.mockRejectedValue(failure);
-      });
-
-      it('still sweeps', async () => {
-        await service.sweep();
-
-        expect(sweepService.sweepAll).toHaveBeenCalledTimes(1);
-      });
-
-      it('reports the refill error to Sentry', async () => {
-        await service.sweep();
-
-        expect(Sentry.captureException).toHaveBeenCalledWith(failure);
-      });
-
-      it('logs the refill error', async () => {
-        await service.sweep();
-
-        expect(logger.error).toHaveBeenCalledWith(
-          failure,
-          undefined,
-          'UsageRefill'
-        );
-      });
-
-      it('counts the sweep as failed', async () => {
-        await service.sweep();
-
-        expect(statsd.increment).toHaveBeenCalledWith(
-          'metering.scheduler.run',
-          { job: 'sweep', outcome: 'failed' }
-        );
-      });
-    });
-
     describe('when another instance owns the sweep', () => {
       beforeEach(async () => {
         await store.acquire('sweep:owner', OTHER_INSTANCE, HELD_MS);
-      });
-
-      it('does not refill the usage counters', async () => {
-        await service.sweep();
-
-        expect(refillService.refillIfNeeded).not.toHaveBeenCalled();
       });
 
       it('does not sweep', async () => {

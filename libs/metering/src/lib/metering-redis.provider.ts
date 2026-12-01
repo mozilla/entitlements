@@ -9,9 +9,14 @@ import { MeteringRedisConfig } from './metering-redis.config';
 
 export const MeteringRedisClient = Symbol('METERING_REDIS_CLIENT');
 
+export interface MeteringRedisOptions {
+  commandTimeout: boolean;
+}
+
 export function createMeteringRedis(
   config: MeteringRedisConfig,
-  keyPrefix: string
+  keyPrefix: string,
+  options: MeteringRedisOptions = { commandTimeout: true }
 ): Redis.Redis {
   return new Redis({
     host: config.host,
@@ -19,7 +24,9 @@ export function createMeteringRedis(
     password: config.password,
     keyPrefix,
     connectTimeout: config.connectTimeoutMs,
-    commandTimeout: config.commandTimeoutMs,
+    ...(options.commandTimeout
+      ? { commandTimeout: config.commandTimeoutMs }
+      : {}),
     ...(config.tls ? { tls: {} } : {}),
   });
 }
@@ -28,5 +35,12 @@ export const MeteringRedisClientProvider: Provider<Redis.Redis> = {
   provide: MeteringRedisClient,
   useFactory: (config: MeteringRedisConfig) =>
     createMeteringRedis(config, config.keyPrefix),
+  inject: [MeteringRedisConfig],
+};
+
+export const MeteringRefillRedisClientProvider: Provider<Redis.Redis> = {
+  provide: MeteringRedisClient,
+  useFactory: (config: MeteringRedisConfig) =>
+    createMeteringRedis(config, config.keyPrefix, { commandTimeout: false }),
   inject: [MeteringRedisConfig],
 };

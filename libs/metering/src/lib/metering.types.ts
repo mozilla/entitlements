@@ -71,7 +71,7 @@ export interface MeteringRedis {
   disconnect(): void;
 }
 
-export type SchedulerJob = 'sweep' | 'metrics';
+export type SchedulerJob = 'sweep' | 'metrics' | 'refill';
 
 export type SchedulerRunOutcome = 'ok' | 'failed';
 

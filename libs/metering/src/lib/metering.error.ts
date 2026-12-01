@@ -120,3 +120,17 @@ export class UsageGrantNotFoundError extends MeteringError {
     this.name = 'UsageGrantNotFoundError';
   }
 }
+
+export class RefillAbortedError extends MeteringError {
+  constructor(cause: Error) {
+    super('Refill stopped before it finished', {}, cause);
+    this.name = 'RefillAbortedError';
+  }
+}
+
+export class RefillWorkerError extends MeteringError {
+  constructor(errorName: string, errorMessage: string) {
+    super('Refill unit failed in a worker', { errorName, errorMessage });
+    this.name = 'RefillWorkerError';
+  }
+}

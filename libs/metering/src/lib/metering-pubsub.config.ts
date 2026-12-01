@@ -47,6 +47,11 @@ export class MeteringPubSubConfig {
   @IsInt()
   @Min(1)
   public readonly maxOutstandingMessages: number = 5_000;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly ingestBlockedPollMs: number = 5_000;
 }
 
 export const MockMeteringPubSubConfig = {
@@ -59,6 +64,7 @@ export const MockMeteringPubSubConfig = {
   consumerBatchSize: 1_000,
   consumerFlushIntervalMs: 5_000,
   maxOutstandingMessages: 5_000,
+  ingestBlockedPollMs: 5_000,
 } satisfies MeteringPubSubConfig;
 
 export const MockMeteringPubSubConfigProvider = {

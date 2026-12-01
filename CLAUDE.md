@@ -39,6 +39,7 @@ Nx monorepo, pnpm, NestJS. Every app is built with webpack into `dist/apps/<app>
   - `metering-subscriber`: Pub/Sub consumer on port 3038 that dedupes events in Redis and writes them to ClickHouse. Only serves heartbeat endpoints over HTTP.
   - `metering-sweep`: long-running process on port 3039 that runs the threshold sweep (dispatching webhooks) on a cron schedule, on one instance at a time via a Redis lock. Only serves heartbeat endpoints over HTTP.
   - `metering-metrics`: long-running process on port 3040 that sends usage gauges for each swept meter to StatsD on a cron schedule, on one instance at a time via a Redis lock. Only serves heartbeat endpoints over HTTP.
+  - `metering-refill`: long-running process on port 3041 that rebuilds the Redis usage counters and dedupe keys from ClickHouse when needed, on a cron schedule, on one instance at a time via a Redis lock. Only serves heartbeat endpoints over HTTP.
 
 - **Libraries (`libs/*`):**
   - `libs/metering`: all metering domain logic, controllers, ClickHouse client, and ClickHouse migrations.
@@ -62,7 +63,7 @@ Nx monorepo, pnpm, NestJS. Every app is built with webpack into `dist/apps/<app>
 _Note:_ For authoritative targets, check each project's **`project.json`**.
 
 - **Install:** `pnpm install`
-- **Everything (Docker):** `./dev.sh up`. Builds the dev image, starts ClickHouse, Redis, and the Firebase emulators (Firestore and Pub/Sub), runs ClickHouse migrations, then starts all four apps with watch-mode rebuilds.
+- **Everything (Docker):** `./dev.sh up`. Builds the dev image, starts ClickHouse, Redis, and the Firebase emulators (Firestore and Pub/Sub), runs ClickHouse migrations, then starts all five apps with watch-mode rebuilds.
 - **Infrastructure only (for integration tests):** `./dev.sh infra`
 - **Logs / status:** `./dev.sh logs-apps`, `./dev.sh logs-infra`, `./dev.sh ps`. Run `./dev.sh` with no arguments for every command.
 - **Strapi:** not part of the compose stack. Point `STRAPI_CLIENT_CONFIG__GRAPHQL_API_URI` and `STRAPI_CLIENT_CONFIG__API_KEY` at a Strapi instance in `dev.local.env`.

@@ -90,6 +90,21 @@ services:
       redis:
         condition: service_started
 
+  metering-refill:
+    <<: *app
+    command: pnpm nx serve metering-refill
+    environment:
+      PORT: 3041
+    ports:
+      - '3041:3041'
+    depends_on:
+      clickhouse-migrate:
+        condition: service_completed_successfully
+      firebase:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
   clickhouse-migrate:
     <<: *app
     command: node libs/metering/migrations/clickhouse/migrate.mjs

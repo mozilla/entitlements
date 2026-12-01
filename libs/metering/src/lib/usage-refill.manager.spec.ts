@@ -22,6 +22,7 @@ import {
   dayCountersExpireAt,
   hourCountersExpireAt,
 } from './utils/counterExpiry';
+import type { RefillContext, RefillUnit } from './utils/refillUnits';
 
 const NOW = new Date('2026-11-05T13:37:00.000Z');
 const MONTHLY: MeteringWindow = { kind: 'calendar', period: 'monthly' };
@@ -34,6 +35,36 @@ const SESSION_DURATION_MS = 5 * 60 * 60 * 1000;
 const SESSION: MeteringWindow = {
   kind: 'session',
   durationMs: SESSION_DURATION_MS,
+};
+
+const CONTEXT: RefillContext = { nowMs: NOW.getTime(), touchedSinceMs: null };
+
+function counterUnit(
+  window: MeteringWindow,
+  subjectFrom: string | null = null,
+  subjectTo: string | null = null
+): RefillUnit {
+  return {
+    kind: 'counters',
+    clientId: 'vpn',
+    slug: 'chat',
+    window,
+    subjectFrom,
+    subjectTo,
+  };
+}
+
+const SESSIONS_UNIT: RefillUnit = {
+  kind: 'sessions',
+  clientId: 'vpn',
+  slug: 'chat',
+  durationMs: SESSION_DURATION_MS,
+};
+
+const DEDUPE_UNIT: RefillUnit = {
+  kind: 'dedupe',
+  fromMs: Date.parse('2026-11-05T13:00:00.000Z'),
+  toMs: null,
 };
 
 async function* rows<T>(items: T[]): AsyncGenerator<T> {
@@ -51,6 +82,7 @@ describe('UsageRefillManager', () => {
       | 'streamHourTotals'
       | 'streamOpenSessions'
       | 'streamIngestedEvents'
+      | 'findSubjectSamples'
     >
   >;
   let countersManager: jest.Mocked<
@@ -66,6 +98,9 @@ describe('UsageRefillManager', () => {
       streamHourTotals: jest.fn().mockImplementation(() => rows([])),
       streamOpenSessions: jest.fn().mockImplementation(() => rows([])),
       streamIngestedEvents: jest.fn().mockImplementation(() => rows([])),
+      findSubjectSamples: jest
+        .fn()
+        .mockResolvedValue({ marks: 0, samples: [] }),
     };
     countersManager = {
       writeCounterTotals: jest.fn().mockResolvedValue(undefined),
@@ -89,15 +124,49 @@ describe('UsageRefillManager', () => {
     manager = moduleRef.get(UsageRefillManager);
   });
 
-  describe('refillMeter for a calendar meter', () => {
-    const meter = { clientId: 'vpn', slug: 'chat', window: MONTHLY };
+  describe('findSubjectBounds', () => {
+    it('returns no bounds for a meter small enough for one unit', async () => {
+      repository.findSubjectSamples.mockResolvedValue({
+        marks: 10,
+        samples: ['user-a', 'user-m', 'user-z'],
+      });
+
+      await expect(
+        manager.findSubjectBounds({ clientId: 'vpn', slug: 'chat' })
+      ).resolves.toEqual([]);
+    });
+
+    it('splits a large meter into units of about the configured row count', async () => {
+      repository.findSubjectSamples.mockResolvedValue({
+        marks: 3_000,
+        samples: ['user-a', 'user-d', 'user-g', 'user-j', 'user-m', 'user-p'],
+      });
+
+      await expect(
+        manager.findSubjectBounds({ clientId: 'vpn', slug: 'chat' })
+      ).resolves.toEqual(['user-g', 'user-m']);
+    });
+
+    it('propagates a ClickHouse failure', async () => {
+      repository.findSubjectSamples.mockRejectedValue(new Error('timeout'));
+
+      await expect(
+        manager.findSubjectBounds({ clientId: 'vpn', slug: 'chat' })
+      ).rejects.toThrow('timeout');
+    });
+  });
+
+  describe('refillUnit for a calendar meter', () => {
+    const unit = counterUnit(MONTHLY);
 
     it('reads day totals from the window start to just past now', async () => {
-      await manager.refillMeter(meter, null, NOW);
+      await manager.refillUnit(unit, CONTEXT);
 
       expect(repository.streamDayTotals).toHaveBeenCalledWith({
         clientId: 'vpn',
         slug: 'chat',
+        subjectFrom: null,
+        subjectTo: null,
         from: new Date('2026-11-01T00:00:00.000Z'),
         to: new Date('2026-11-05T13:42:00.000Z'),
         touchedSince: null,
@@ -110,7 +179,7 @@ describe('UsageRefillManager', () => {
         rows([{ subject: 'user-1', day: '2026-11-05', usage: 12 }])
       );
 
-      await expect(manager.refillMeter(meter, null, NOW)).resolves.toEqual({
+      await expect(manager.refillUnit(unit, CONTEXT)).resolves.toEqual({
         counters: 1,
         sessions: 0,
         dedupeKeys: 0,
@@ -144,7 +213,7 @@ describe('UsageRefillManager', () => {
         ])
       );
 
-      await manager.refillMeter(meter, null, NOW);
+      await manager.refillUnit(unit, CONTEXT);
 
       expect(
         countersManager.writeCounterTotals.mock.calls.map(
@@ -156,10 +225,24 @@ describe('UsageRefillManager', () => {
     it('passes the repair point through to the repository', async () => {
       const since = new Date('2026-11-05T13:20:00.000Z');
 
-      await manager.refillMeter(meter, since, NOW);
+      await manager.refillUnit(unit, {
+        ...CONTEXT,
+        touchedSinceMs: since.getTime(),
+      });
 
       expect(repository.streamDayTotals).toHaveBeenCalledWith(
         expect.objectContaining({ touchedSince: since })
+      );
+    });
+
+    it('reads only the subject range of the unit', async () => {
+      await manager.refillUnit(
+        counterUnit(MONTHLY, 'user-g', 'user-p'),
+        CONTEXT
+      );
+
+      expect(repository.streamDayTotals).toHaveBeenCalledWith(
+        expect.objectContaining({ subjectFrom: 'user-g', subjectTo: 'user-p' })
       );
     });
 
@@ -171,17 +254,17 @@ describe('UsageRefillManager', () => {
         new UsageCountersError('writeCounterTotals', new Error('OOM'))
       );
 
-      await expect(manager.refillMeter(meter, null, NOW)).rejects.toThrow(
+      await expect(manager.refillUnit(unit, CONTEXT)).rejects.toThrow(
         UsageCountersError
       );
     });
   });
 
-  describe('refillMeter for a sliding meter', () => {
-    const meter = { clientId: 'vpn', slug: 'chat', window: SLIDING };
+  describe('refillUnit for a sliding meter', () => {
+    const unit = counterUnit(SLIDING);
 
     it('reads from the start of the day the window starts in', async () => {
-      await manager.refillMeter(meter, null, NOW);
+      await manager.refillUnit(unit, CONTEXT);
 
       expect(repository.streamHourTotals).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -198,7 +281,7 @@ describe('UsageRefillManager', () => {
         rows([{ subject: 'user-1', hour: '2026-11-05T13:00:00Z', usage: 4 }])
       );
 
-      const counts = await manager.refillMeter(meter, null, NOW);
+      const counts = await manager.refillUnit(unit, CONTEXT);
 
       expect(counts.counters).toBe(2);
       const written = countersManager.writeCounterTotals.mock.calls.flatMap(
@@ -222,15 +305,16 @@ describe('UsageRefillManager', () => {
     });
   });
 
-  describe('refillMeter for a session meter', () => {
-    const meter = {
-      clientId: 'vpn',
-      slug: 'chat',
-      window: SESSION,
-    };
+  describe('refillUnit for a session meter', () => {
+    it('writes nothing for a counter unit of a session meter', async () => {
+      await expect(
+        manager.refillUnit(counterUnit(SESSION), CONTEXT)
+      ).resolves.toEqual({ counters: 0, sessions: 0, dedupeKeys: 0 });
+      expect(repository.streamDayTotals).not.toHaveBeenCalled();
+    });
 
     it('reads sessions that are still open at now', async () => {
-      await manager.refillMeter(meter, null, NOW);
+      await manager.refillUnit(SESSIONS_UNIT, CONTEXT);
 
       expect(repository.streamOpenSessions).toHaveBeenCalledWith({
         clientId: 'vpn',
@@ -253,11 +337,13 @@ describe('UsageRefillManager', () => {
         ])
       );
 
-      await expect(manager.refillMeter(meter, null, NOW)).resolves.toEqual({
-        counters: 0,
-        sessions: 1,
-        dedupeKeys: 0,
-      });
+      await expect(manager.refillUnit(SESSIONS_UNIT, CONTEXT)).resolves.toEqual(
+        {
+          counters: 0,
+          sessions: 1,
+          dedupeKeys: 0,
+        }
+      );
       expect(countersManager.writeSessions).toHaveBeenCalledWith([
         {
           clientId: 'vpn',
@@ -271,7 +357,19 @@ describe('UsageRefillManager', () => {
     });
   });
 
-  describe('refillDedupeKeys', () => {
+  describe('refillUnit for dedupe keys', () => {
+    it('reads the ingest slice of the unit', async () => {
+      await manager.refillUnit(
+        { ...DEDUPE_UNIT, toMs: Date.parse('2026-11-05T14:00:00.000Z') },
+        CONTEXT
+      );
+
+      expect(repository.streamIngestedEvents).toHaveBeenCalledWith({
+        ingestedFrom: new Date('2026-11-05T13:00:00.000Z'),
+        ingestedTo: new Date('2026-11-05T14:00:00.000Z'),
+      });
+    });
+
     it('stores each ingested event as a duplicate for the rest of its dedupe TTL', async () => {
       repository.streamIngestedEvents.mockReturnValue(
         rows([
@@ -283,9 +381,11 @@ describe('UsageRefillManager', () => {
         ])
       );
 
-      await expect(
-        manager.refillDedupeKeys(new Date('2026-11-04T12:37:00.000Z'), NOW)
-      ).resolves.toBe(1);
+      await expect(manager.refillUnit(DEDUPE_UNIT, CONTEXT)).resolves.toEqual({
+        counters: 0,
+        sessions: 0,
+        dedupeKeys: 1,
+      });
       expect(countersManager.writeDedupeKeys).toHaveBeenCalledWith([
         {
           key: 'dedupe:["vpn","1234"]',
@@ -307,9 +407,11 @@ describe('UsageRefillManager', () => {
         ])
       );
 
-      await expect(
-        manager.refillDedupeKeys(new Date('2026-11-04T12:37:00.000Z'), NOW)
-      ).resolves.toBe(0);
+      await expect(manager.refillUnit(DEDUPE_UNIT, CONTEXT)).resolves.toEqual({
+        counters: 0,
+        sessions: 0,
+        dedupeKeys: 0,
+      });
     });
   });
 });
