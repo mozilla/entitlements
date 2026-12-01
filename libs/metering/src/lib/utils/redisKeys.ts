@@ -5,6 +5,9 @@
 import type { MeterSubjectKey } from '../metering.types';
 
 export const REDIS_FULLY_POPULATED_KEY = 'redis-fully-populated';
+export const REDIS_COUNTERS_POPULATED_KEY = 'redis-counters-populated';
+export const REDIS_DEDUPE_POPULATED_KEY = 'redis-dedupe-populated';
+export const REFILL_PROGRESS_KEY = 'refill-progress';
 export const INGEST_PAUSED_KEY = 'ingest-paused';
 export const REDIS_RUN_ID_KEY = 'redis-run-id';
 export const REDIS_CHECKED_AT_KEY = 'redis-checked-at';

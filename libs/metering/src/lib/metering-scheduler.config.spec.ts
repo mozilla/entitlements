@@ -10,6 +10,7 @@ import { validateSync } from 'class-validator';
 
 import {
   MeteringMetricsSchedulerConfig,
+  MeteringRefillSchedulerConfig,
   MeteringSweepSchedulerConfig,
 } from './metering-scheduler.config';
 
@@ -23,6 +24,11 @@ const CONFIGS = [
     name: 'MeteringMetricsSchedulerConfig',
     Config: MeteringMetricsSchedulerConfig,
     defaultCron: CronExpression.EVERY_5_MINUTES,
+  },
+  {
+    name: 'MeteringRefillSchedulerConfig',
+    Config: MeteringRefillSchedulerConfig,
+    defaultCron: CronExpression.EVERY_MINUTE,
   },
 ];
 

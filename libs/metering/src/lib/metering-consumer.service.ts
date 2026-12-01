@@ -66,6 +66,9 @@ export class MeteringConsumerService
   private readonly subscription: Subscription;
   private readonly buffer: BatchBuffer<BufferedMessage>;
   private started = false;
+  private pulling = true;
+  private closing: Promise<void> = Promise.resolve();
+  private resumeCheck: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly meteringPubSubConfig: MeteringPubSubConfig,
@@ -107,6 +110,7 @@ export class MeteringConsumerService
       return;
     }
     this.started = false;
+    clearTimeout(this.resumeCheck);
     this.subscription.removeAllListeners('message');
     try {
       await this.buffer.drain();
@@ -148,6 +152,7 @@ export class MeteringConsumerService
       ingestAllowed = await this.usageCountersManager.isIngestAllowed();
     } catch (err) {
       this.nackAll(batch, 'metering.consumer.dedupe_error', err);
+      this.stopPulling();
       return;
     }
     if (!ingestAllowed) {
@@ -155,6 +160,7 @@ export class MeteringConsumerService
         message.nack();
       }
       this.statsd.increment('metering.consumer.paused', batch.length);
+      this.stopPulling();
       return;
     }
 
@@ -184,6 +190,48 @@ export class MeteringConsumerService
       }
       this.statsd.increment('metering.consumer.duplicate', duplicates.length);
     }
+  }
+
+  private stopPulling(): void {
+    if (!this.started || !this.pulling) {
+      return;
+    }
+    this.pulling = false;
+    this.statsd.increment('metering.consumer.pull_stopped');
+    this.closing = this.subscription.close().catch((err: unknown) => {
+      this.report('metering.consumer.subscription_error', err);
+    });
+    this.scheduleResumeCheck();
+  }
+
+  private scheduleResumeCheck(): void {
+    this.resumeCheck = setTimeout(
+      () => void this.resumeIfAllowed(),
+      this.meteringPubSubConfig.ingestBlockedPollMs
+    );
+  }
+
+  private async resumeIfAllowed(): Promise<void> {
+    let allowed = false;
+    try {
+      allowed = await this.usageCountersManager.isIngestAllowed();
+    } catch (err) {
+      this.logger.error(err);
+    }
+    if (!this.started) {
+      return;
+    }
+    if (!allowed) {
+      this.scheduleResumeCheck();
+      return;
+    }
+    await this.closing;
+    if (!this.started) {
+      return;
+    }
+    this.pulling = true;
+    this.statsd.increment('metering.consumer.pull_resumed');
+    this.subscription.open();
   }
 
   private async classify(batch: BufferedMessage[]): Promise<ClassifiedBatch> {

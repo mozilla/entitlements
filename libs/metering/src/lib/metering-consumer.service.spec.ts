@@ -92,6 +92,7 @@ describe('MeteringConsumerService', () => {
   let logger: jest.Mocked<Pick<LoggerService, 'error'>>;
   let subscriptionOn: jest.Mock;
   let subscriptionClose: jest.Mock;
+  let subscriptionOpen: jest.Mock;
   let removeAllListeners: jest.Mock;
 
   async function build(
@@ -99,6 +100,7 @@ describe('MeteringConsumerService', () => {
   ): Promise<void> {
     subscriptionOn = jest.fn();
     subscriptionClose = jest.fn().mockResolvedValue(undefined);
+    subscriptionOpen = jest.fn();
     removeAllListeners = jest.fn();
     usageCountersManager = {
       isIngestAllowed: jest.fn().mockResolvedValue(true),
@@ -127,6 +129,7 @@ describe('MeteringConsumerService', () => {
       subscription: jest.fn().mockReturnValue({
         on: subscriptionOn,
         close: subscriptionClose,
+        open: subscriptionOpen,
         removeAllListeners,
       }),
     };
@@ -579,6 +582,119 @@ describe('MeteringConsumerService', () => {
       expect(statsd.increment).toHaveBeenCalledWith(
         'metering.consumer.dedupe_error'
       );
+    });
+  });
+
+  describe('while ingest is blocked', () => {
+    beforeEach(() => {
+      service.onApplicationBootstrap();
+      usageCountersManager.isIngestAllowed.mockResolvedValue(false);
+    });
+
+    async function blockOneBatch(): Promise<void> {
+      service.handleMessage(messageFor(WIRE_EVENT));
+      await service.flushNow();
+    }
+
+    it('stops pulling messages', async () => {
+      await blockOneBatch();
+
+      expect(subscriptionClose).toHaveBeenCalledTimes(1);
+      expect(statsd.increment).toHaveBeenCalledWith(
+        'metering.consumer.pull_stopped'
+      );
+    });
+
+    it('stops pulling only once for several blocked batches', async () => {
+      await blockOneBatch();
+      await blockOneBatch();
+
+      expect(subscriptionClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops pulling when the ingest check fails', async () => {
+      usageCountersManager.isIngestAllowed.mockRejectedValue(
+        new UsageCountersError(
+          'isIngestAllowed',
+          new Error('connection closed')
+        )
+      );
+
+      await blockOneBatch();
+
+      expect(subscriptionClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('pulls again once ingest is allowed', async () => {
+      await blockOneBatch();
+      usageCountersManager.isIngestAllowed.mockResolvedValue(true);
+
+      await jest.advanceTimersByTimeAsync(
+        MockMeteringPubSubConfig.ingestBlockedPollMs
+      );
+
+      expect(subscriptionOpen).toHaveBeenCalledTimes(1);
+      expect(statsd.increment).toHaveBeenCalledWith(
+        'metering.consumer.pull_resumed'
+      );
+    });
+
+    it('pulls again only after the subscription has finished closing', async () => {
+      let finishClosing: () => void = () => undefined;
+      subscriptionClose.mockReturnValue(
+        new Promise<void>((resolve) => {
+          finishClosing = resolve;
+        })
+      );
+      await blockOneBatch();
+      usageCountersManager.isIngestAllowed.mockResolvedValue(true);
+
+      await jest.advanceTimersByTimeAsync(
+        MockMeteringPubSubConfig.ingestBlockedPollMs
+      );
+      expect(subscriptionOpen).not.toHaveBeenCalled();
+
+      finishClosing();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(subscriptionOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps checking while ingest stays blocked', async () => {
+      await blockOneBatch();
+
+      await jest.advanceTimersByTimeAsync(
+        3 * MockMeteringPubSubConfig.ingestBlockedPollMs
+      );
+
+      expect(subscriptionOpen).not.toHaveBeenCalled();
+      expect(usageCountersManager.isIngestAllowed).toHaveBeenCalledTimes(4);
+    });
+
+    it('keeps checking when a check fails', async () => {
+      await blockOneBatch();
+      usageCountersManager.isIngestAllowed
+        .mockRejectedValueOnce(
+          new UsageCountersError('isIngestAllowed', new Error('timeout'))
+        )
+        .mockResolvedValue(true);
+
+      await jest.advanceTimersByTimeAsync(
+        2 * MockMeteringPubSubConfig.ingestBlockedPollMs
+      );
+
+      expect(subscriptionOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops checking once the consumer shuts down', async () => {
+      await blockOneBatch();
+      await service.beforeApplicationShutdown();
+      usageCountersManager.isIngestAllowed.mockResolvedValue(true);
+
+      await jest.advanceTimersByTimeAsync(
+        MockMeteringPubSubConfig.ingestBlockedPollMs
+      );
+
+      expect(subscriptionOpen).not.toHaveBeenCalled();
     });
   });
 

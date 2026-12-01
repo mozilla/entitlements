@@ -4,7 +4,10 @@
 
 import { z } from 'zod';
 
-import { METERING_CALENDAR_PERIODS } from '@entitlements/shared/cms';
+import {
+  METERING_CALENDAR_PERIODS,
+  type MeteringWindow,
+} from '@entitlements/shared/cms';
 
 const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/;
 
@@ -101,3 +104,12 @@ export const usageQueryResponseSchema = z.object({
 export type UsageQueryResponse = z.infer<typeof usageQueryResponseSchema>;
 
 export const meteringCalendarPeriodSchema = z.enum(METERING_CALENDAR_PERIODS);
+
+export const meteringWindowSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('calendar'),
+    period: meteringCalendarPeriodSchema,
+  }),
+  z.object({ kind: z.literal('sliding'), durationMs: z.number() }),
+  z.object({ kind: z.literal('session'), durationMs: z.number() }),
+]) satisfies z.ZodType<MeteringWindow>;

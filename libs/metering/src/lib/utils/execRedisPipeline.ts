@@ -4,14 +4,18 @@
 
 import type { MeteringRedisPipeline } from '../metering.types';
 import { toError } from './toError';
+import { withTimeout } from './withTimeout';
 
 export async function execRedisPipeline(
   pipeline: MeteringRedisPipeline,
-  toFailure: (cause: Error) => Error
+  toFailure: (cause: Error) => Error,
+  timeoutMs?: number
 ): Promise<unknown[]> {
   let replies: Array<[Error | null, unknown]>;
   try {
-    replies = await pipeline.exec();
+    replies = await (timeoutMs === undefined
+      ? pipeline.exec()
+      : withTimeout(pipeline.exec(), timeoutMs));
   } catch (err) {
     throw toFailure(toError(err));
   }

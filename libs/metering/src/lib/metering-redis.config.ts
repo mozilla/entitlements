@@ -10,10 +10,14 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
   Min,
 } from 'class-validator';
 
-import { MIN_DEDUPE_TTL_SECONDS } from './metering.constants';
+import {
+  MAX_DEDUPE_TTL_SECONDS,
+  MIN_DEDUPE_TTL_SECONDS,
+} from './metering.constants';
 import { stringToBoolean } from './utils/stringToBoolean';
 
 export class MeteringRedisConfig {
@@ -46,6 +50,7 @@ export class MeteringRedisConfig {
   @Type(() => Number)
   @IsInt()
   @Min(MIN_DEDUPE_TTL_SECONDS)
+  @Max(MAX_DEDUPE_TTL_SECONDS)
   public readonly dedupeTtlSeconds: number = 90_000;
 
   @Type(() => Number)
@@ -57,6 +62,11 @@ export class MeteringRedisConfig {
   @IsInt()
   @Min(1)
   public readonly commandTimeoutMs: number = 2_000;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  public readonly pipelineTimeoutMs: number = 30_000;
 }
 
 export const MockMeteringRedisConfig = {
@@ -68,6 +78,7 @@ export const MockMeteringRedisConfig = {
   dedupeTtlSeconds: 90_000,
   connectTimeoutMs: 1_000,
   commandTimeoutMs: 1_000,
+  pipelineTimeoutMs: 5_000,
 } satisfies MeteringRedisConfig;
 
 export const MockMeteringRedisConfigProvider = {

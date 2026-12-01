@@ -10,8 +10,9 @@ This is an [Nx](https://nx.dev) monorepo using pnpm and NestJS.
 | --------------------- | ---- | ---------------------------------------------------------------------------------------------------- |
 | `api`                 | 3037 | Usage ingest and query, usage grants, heartbeat, version, and Swagger.                               |
 | `metering-subscriber` | 3038 | Consumes usage events from Pub/Sub, dedupes and counts them in Redis, and writes them to ClickHouse. |
-| `metering-sweep`      | 3039 | Rebuilds Redis usage counters if needed and dispatches threshold webhooks, every minute.             |
+| `metering-sweep`      | 3039 | Dispatches threshold webhooks, every minute.                                                         |
 | `metering-metrics`    | 3040 | Sends usage gauges for every swept meter to StatsD, every 5 minutes.                                 |
+| `metering-refill`     | 3041 | Rebuilds Redis usage counters and dedupe keys from ClickHouse if needed, every minute.               |
 
 Shared code lives in `libs/`. The domain logic is in `libs/metering`.
 
@@ -33,7 +34,7 @@ pnpm install
 ./dev.sh up
 ```
 
-`./dev.sh up` builds the dev image and starts ClickHouse, Redis, and the Firebase emulators for Firestore and Pub/Sub. It then runs the ClickHouse migrations and starts all four apps with watch-mode rebuilds.
+`./dev.sh up` builds the dev image and starts ClickHouse, Redis, and the Firebase emulators for Firestore and Pub/Sub. It then runs the ClickHouse migrations and starts all five apps with watch-mode rebuilds.
 
 Run `./dev.sh` with no arguments to list every command. The common ones:
 
@@ -83,5 +84,6 @@ docker run entitlements node dist/apps/api/main.js
 docker run entitlements node dist/apps/metering-subscriber/main.js
 docker run entitlements node dist/apps/metering-sweep/main.js
 docker run entitlements node dist/apps/metering-metrics/main.js
+docker run entitlements node dist/apps/metering-refill/main.js
 docker run entitlements node libs/metering/migrations/clickhouse/migrate.mjs
 ```

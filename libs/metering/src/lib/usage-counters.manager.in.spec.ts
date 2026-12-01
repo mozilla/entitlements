@@ -167,6 +167,21 @@ describe('usage counters written at ingest and read by the API, against a real R
     });
   });
 
+  it('reads the counters when only the counters flag is set', async () => {
+    const window: MeteringWindow = { kind: 'calendar', period: 'monthly' };
+    await ingest(window, 5, new Date().toISOString());
+    await prefixed.del('redis-fully-populated');
+    await prefixed.set('redis-counters-populated', 'run-a');
+
+    const result = await countersManager.findWindowUsage(
+      KEY,
+      window,
+      new Date()
+    );
+
+    expect(result?.usage).toBe(5);
+  });
+
   it('returns undefined once Redis is no longer fully populated', async () => {
     const window: MeteringWindow = { kind: 'calendar', period: 'monthly' };
     await ingest(window, 5, new Date().toISOString());
@@ -303,6 +318,21 @@ describe('UsageCountersManager claims and confirms against a real Redis', () => 
       await markFullyPopulated('old-run-id');
 
       await expect(manager.isIngestAllowed()).resolves.toBe(false);
+    });
+
+    it('refuses ingest while only the counters are populated', async () => {
+      const runId = await currentRunId();
+      await manager.markCountersPopulated(runId);
+      await prefixed.set('redis-run-id', runId);
+
+      await expect(manager.isIngestAllowed()).resolves.toBe(false);
+    });
+
+    it('allows ingest once the counters and dedupe keys are populated under the current run id', async () => {
+      await manager.markFullyPopulated(await currentRunId(), new Date());
+      await prefixed.del('redis-fully-populated');
+
+      await expect(manager.isIngestAllowed()).resolves.toBe(true);
     });
   });
 

@@ -29,14 +29,19 @@ import {
   DEDUPE_STORED_VALUE,
   INGEST_PAUSED_KEY,
   REDIS_CHECKED_AT_KEY,
+  REDIS_COUNTERS_POPULATED_KEY,
+  REDIS_DEDUPE_POPULATED_KEY,
   REDIS_FULLY_POPULATED_KEY,
   REDIS_RUN_ID_KEY,
+  REFILL_PROGRESS_KEY,
   meterWindowKey,
   sessionKey,
 } from './utils/redisKeys';
+import { refillProgressSchema, type RefillProgress } from './utils/refillUnits';
 import { isSessionOpen, resolveWindow } from './utils/resolveWindow';
 import { toError } from './utils/toError';
 import { counterReadsForBuckets, splitIntoBuckets } from './utils/usageBuckets';
+import { withTimeout } from './utils/withTimeout';
 
 const nullableStringsSchema = z.array(z.string().nullable());
 
@@ -58,7 +63,9 @@ return #KEYS
 `;
 
 export interface PopulationState {
-  fullyPopulated: boolean;
+  countersPopulated: boolean;
+  countersRunId: string | null;
+  dedupePopulated: boolean;
   runId: string | null;
   checkedAt: Date | null;
 }
@@ -87,15 +94,16 @@ export class UsageCountersManager implements OnApplicationShutdown {
     now: Date
   ): Promise<WindowUsage | undefined> {
     const pipeline = this.redis.pipeline();
+    pipeline.get(REDIS_COUNTERS_POPULATED_KEY);
     pipeline.get(REDIS_FULLY_POPULATED_KEY);
 
     if (window.kind === 'session') {
       pipeline.hmget(sessionKey(key), 'start', 'usage');
-      const [fullyPopulated, session] = await this.exec(
+      const [countersPopulated, fullyPopulated, session] = await this.exec(
         pipeline,
         'findWindowUsage'
       );
-      if (fullyPopulated === null) {
+      if (countersPopulated === null && fullyPopulated === null) {
         return undefined;
       }
       const [start, usage] = nullableStringsSchema.parse(session);
@@ -116,11 +124,11 @@ export class UsageCountersManager implements OnApplicationShutdown {
     for (const read of reads) {
       pipeline.hmget(read.key, ...read.fields);
     }
-    const [fullyPopulated, ...counts] = await this.exec(
+    const [countersPopulated, fullyPopulated, ...counts] = await this.exec(
       pipeline,
       'findWindowUsage'
     );
-    if (fullyPopulated === null) {
+    if (countersPopulated === null && fullyPopulated === null) {
       return undefined;
     }
     const usage = counts
@@ -153,19 +161,28 @@ export class UsageCountersManager implements OnApplicationShutdown {
 
   async isIngestAllowed(): Promise<boolean> {
     const pipeline = this.redis.pipeline();
+    pipeline.get(REDIS_COUNTERS_POPULATED_KEY);
+    pipeline.get(REDIS_DEDUPE_POPULATED_KEY);
     pipeline.get(REDIS_FULLY_POPULATED_KEY);
     pipeline.get(INGEST_PAUSED_KEY);
     pipeline.get(REDIS_RUN_ID_KEY);
-    const [[fullyPopulated, ingestPaused, recordedRunId], runId] =
-      await Promise.all([
-        this.exec(pipeline, 'isIngestAllowed'),
-        this.readRunId('isIngestAllowed'),
-      ]);
-    return (
-      fullyPopulated !== null &&
-      ingestPaused === null &&
-      recordedRunId === runId
-    );
+    const [
+      [
+        countersPopulated,
+        dedupePopulated,
+        fullyPopulated,
+        ingestPaused,
+        recordedRunId,
+      ],
+      runId,
+    ] = await Promise.all([
+      this.exec(pipeline, 'isIngestAllowed'),
+      this.readRunId('isIngestAllowed'),
+    ]);
+    const populated =
+      (countersPopulated !== null && dedupePopulated !== null) ||
+      fullyPopulated !== null;
+    return populated && ingestPaused === null && recordedRunId === runId;
   }
 
   async claim(keys: string[]): Promise<DedupeStatus[]> {
@@ -255,14 +272,24 @@ export class UsageCountersManager implements OnApplicationShutdown {
 
   async findPopulationState(): Promise<PopulationState> {
     const pipeline = this.redis.pipeline();
+    pipeline.get(REDIS_COUNTERS_POPULATED_KEY);
+    pipeline.get(REDIS_DEDUPE_POPULATED_KEY);
     pipeline.get(REDIS_FULLY_POPULATED_KEY);
     pipeline.get(REDIS_RUN_ID_KEY);
     pipeline.get(REDIS_CHECKED_AT_KEY);
-    const [fullyPopulated, runId, checkedAt] = nullableStringsSchema.parse(
+    const [
+      countersPopulated,
+      dedupePopulated,
+      fullyPopulated,
+      runId,
+      checkedAt,
+    ] = nullableStringsSchema.parse(
       await this.exec(pipeline, 'findPopulationState')
     );
     return {
-      fullyPopulated: fullyPopulated !== null,
+      countersPopulated: countersPopulated !== null || fullyPopulated !== null,
+      countersRunId: countersPopulated,
+      dedupePopulated: dedupePopulated !== null || fullyPopulated !== null,
       runId,
       checkedAt: checkedAt === null ? null : new Date(checkedAt),
     };
@@ -309,8 +336,16 @@ export class UsageCountersManager implements OnApplicationShutdown {
     await this.exec(pipeline, 'resumeIngest');
   }
 
+  async markCountersPopulated(runId: string): Promise<void> {
+    const pipeline = this.redis.pipeline();
+    pipeline.set(REDIS_COUNTERS_POPULATED_KEY, runId);
+    await this.exec(pipeline, 'markCountersPopulated');
+  }
+
   async markFullyPopulated(runId: string, now: Date): Promise<void> {
     const pipeline = this.redis.pipeline();
+    pipeline.set(REDIS_COUNTERS_POPULATED_KEY, runId);
+    pipeline.set(REDIS_DEDUPE_POPULATED_KEY, now.toISOString());
     pipeline.set(REDIS_FULLY_POPULATED_KEY, now.toISOString());
     pipeline.set(REDIS_RUN_ID_KEY, runId);
     pipeline.set(REDIS_CHECKED_AT_KEY, now.toISOString());
@@ -322,6 +357,43 @@ export class UsageCountersManager implements OnApplicationShutdown {
     pipeline.set(REDIS_RUN_ID_KEY, runId);
     pipeline.set(REDIS_CHECKED_AT_KEY, now.toISOString());
     await this.exec(pipeline, 'markChecked');
+  }
+
+  async findRefillProgress(): Promise<RefillProgress | null> {
+    const pipeline = this.redis.pipeline();
+    pipeline.get(REFILL_PROGRESS_KEY);
+    const [raw] = nullableStringsSchema.parse(
+      await this.exec(pipeline, 'findRefillProgress')
+    );
+    if (raw === null) {
+      return null;
+    }
+    try {
+      const parsed = refillProgressSchema.safeParse(JSON.parse(raw));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async recordRefillProgress(
+    progress: RefillProgress,
+    ttlSeconds: number
+  ): Promise<void> {
+    const pipeline = this.redis.pipeline();
+    pipeline.set(
+      REFILL_PROGRESS_KEY,
+      JSON.stringify(progress),
+      'EX',
+      ttlSeconds
+    );
+    await this.exec(pipeline, 'recordRefillProgress');
+  }
+
+  async clearRefillProgress(): Promise<void> {
+    const pipeline = this.redis.pipeline();
+    pipeline.del(REFILL_PROGRESS_KEY);
+    await this.exec(pipeline, 'clearRefillProgress');
   }
 
   async writeCounterTotals(
@@ -381,7 +453,12 @@ export class UsageCountersManager implements OnApplicationShutdown {
 
   private async readRunId(operation: string): Promise<string | null> {
     try {
-      return parseRedisRunId(await this.redis.info('server'));
+      return parseRedisRunId(
+        await withTimeout(
+          this.redis.info('server'),
+          this.meteringRedisConfig.pipelineTimeoutMs
+        )
+      );
     } catch (err) {
       throw new UsageCountersError(operation, toError(err));
     }
@@ -393,7 +470,8 @@ export class UsageCountersManager implements OnApplicationShutdown {
   ): Promise<unknown[]> {
     return execRedisPipeline(
       pipeline,
-      (cause) => new UsageCountersError(operation, cause)
+      (cause) => new UsageCountersError(operation, cause),
+      this.meteringRedisConfig.pipelineTimeoutMs
     );
   }
 }

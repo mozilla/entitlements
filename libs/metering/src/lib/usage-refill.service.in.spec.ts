@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import { Logger } from '@nestjs/common';
+import { LocksContext } from '@nestjs/locks';
 import { Test } from '@nestjs/testing';
 import Redis from 'ioredis';
 
@@ -38,6 +39,7 @@ import {
 import { UsageCountersManager } from './usage-counters.manager';
 import { UsageRefillManager } from './usage-refill.manager';
 import { UsageRefillRepository } from './usage-refill.repository';
+import { InProcessUsageRefillRunnerProvider } from './usage-refill.runner';
 import { UsageRefillService } from './usage-refill.service';
 import { hashEventId } from './utils/hashEventId';
 import { resolveWindow } from './utils/resolveWindow';
@@ -73,32 +75,44 @@ describeIntegration(
     let service: UsageRefillService;
     let now: Date;
 
-    function event(id: string, slug: string, amount: number, offsetMs: number) {
+    function event(
+      id: string,
+      slug: string,
+      amount: number,
+      offsetMs: number,
+      subject = 'user-1'
+    ) {
       return {
         eventIdHash: hashEventId(id),
         clientId: CLIENT_ID,
         slug,
-        subject: 'user-1',
+        subject,
         amount,
         eventTime: new Date(now.getTime() + offsetMs),
         ingestedAt: new Date(now.getTime() - 10_000),
       };
     }
 
-    async function usageInClickHouse(slug: string): Promise<number> {
+    async function usageInClickHouse(
+      slug: string,
+      subject = 'user-1'
+    ): Promise<number> {
       const { windowStart, windowEnd } = resolveWindow(WINDOWS[slug], now);
       return events.sumUsage({
         clientId: CLIENT_ID,
         slug,
-        subject: 'user-1',
+        subject,
         from: windowStart,
         to: windowEnd,
       });
     }
 
-    async function usageInRedis(slug: string): Promise<number | undefined> {
+    async function usageInRedis(
+      slug: string,
+      subject = 'user-1'
+    ): Promise<number | undefined> {
       const counted = await countersManager.findWindowUsage(
-        { clientId: CLIENT_ID, slug, subject: 'user-1' },
+        { clientId: CLIENT_ID, slug, subject },
         WINDOWS[slug],
         now
       );
@@ -129,6 +143,7 @@ describeIntegration(
           UsageRefillService,
           UsageRefillManager,
           UsageRefillRepository,
+          InProcessUsageRefillRunnerProvider,
           UsageCountersManager,
           MeteringSweepManager,
           MeteringSweepRepository,
@@ -149,8 +164,12 @@ describeIntegration(
           { provide: MeteringRedisConfig, useValue: MockMeteringRedisConfig },
           {
             provide: MeteringUsageCountersConfig,
-            useValue: MockMeteringUsageCountersConfig,
+            useValue: {
+              ...MockMeteringUsageCountersConfig,
+              refillRowsPerUnit: 1,
+            },
           },
+          { provide: LocksContext, useValue: { signal: undefined } },
           {
             provide: StatsDService,
             useValue: {
@@ -228,9 +247,13 @@ describeIntegration(
         await service.refillIfNeeded(now);
 
         await expect(prefixed.get('ingest-paused')).resolves.toBeNull();
-        await expect(prefixed.get('redis-fully-populated')).resolves.toBe(
-          now.toISOString()
-        );
+        await expect(countersManager.isIngestAllowed()).resolves.toBe(true);
+      });
+
+      it('removes the progress record', async () => {
+        await service.refillIfNeeded(now);
+
+        await expect(countersManager.findRefillProgress()).resolves.toBeNull();
       });
 
       it('only checks on the next run', async () => {
@@ -238,6 +261,31 @@ describeIntegration(
 
         await expect(service.refillIfNeeded(now)).resolves.toBe('checked');
       });
+    });
+
+    it('refills each subject range of a meter split into several units', async () => {
+      await events.insertEvents([
+        event('a1', 'monthly', 2, -30 * MINUTE_MS, 'user-a'),
+        event('k1', 'monthly', 3, -20 * MINUTE_MS, 'user-k'),
+        event('k2', 'monthly', 4, -10 * MINUTE_MS, 'user-k'),
+        event('z1', 'monthly', 5, -5 * MINUTE_MS, 'user-z'),
+      ]);
+
+      await service.refillIfNeeded(now);
+
+      await expect(
+        Promise.all(
+          ['user-a', 'user-k', 'user-z'].map((subject) =>
+            usageInRedis('monthly', subject)
+          )
+        )
+      ).resolves.toEqual(
+        await Promise.all(
+          ['user-a', 'user-k', 'user-z'].map((subject) =>
+            usageInClickHouse('monthly', subject)
+          )
+        )
+      );
     });
 
     it('rebuilds an open session from its recorded start', async () => {
