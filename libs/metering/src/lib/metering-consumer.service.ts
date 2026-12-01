@@ -135,8 +135,8 @@ export class MeteringConsumerService
       message,
       event,
       eventIdHash,
-      key: legacyDedupeKey(event.clientId, eventIdHash),
-      otherFormatKey: dedupeKey(event.clientId, eventIdHash),
+      key: dedupeKey(event.clientId, eventIdHash),
+      otherFormatKey: legacyDedupeKey(event.clientId, eventIdHash),
     });
   }
 
