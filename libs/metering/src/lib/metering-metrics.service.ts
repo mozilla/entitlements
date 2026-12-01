@@ -15,6 +15,7 @@ import {
   type StatsD,
 } from '@entitlements/shared/metrics/statsd';
 
+import { MetricsReportMetrics } from './metering-metrics.metrics';
 import type {
   MeterKey,
   MetricsReportAllResult,
@@ -25,6 +26,11 @@ import { MeteringMetricsManager } from './metering-metrics.manager';
 import { MeteringSweepManager } from './metering-sweep.manager';
 import { resolveWindow } from './utils/resolveWindow';
 
+const meterId = (
+  clientId: string | number | undefined,
+  slug: string | number | undefined
+): string => JSON.stringify([clientId, slug]);
+
 @Injectable()
 export class MeteringMetricsService {
   constructor(
@@ -32,6 +38,7 @@ export class MeteringMetricsService {
     private readonly meteringMetricsManager: MeteringMetricsManager,
     private readonly meteringSweepManager: MeteringSweepManager,
     @Inject(StatsDService) private readonly statsd: StatsD,
+    private readonly metrics: MetricsReportMetrics,
     @Inject(Logger) private readonly logger: LoggerService
   ) {}
 
@@ -39,13 +46,13 @@ export class MeteringMetricsService {
     const startedAt = Date.now();
     const meters = await this.meteringSweepManager.findSweptMeters();
 
-    let failed = 0;
+    const failedMeters = new Set<string>();
     for (const meter of meters) {
       try {
         const outcome = await this.report(meter, now);
         this.logMeter(meter, outcome);
       } catch (err) {
-        failed += 1;
+        failedMeters.add(meterId(meter.clientId, meter.slug));
         Sentry.withScope((scope) => {
           scope.setTag('clientId', meter.clientId);
           scope.setTag('slug', meter.slug);
@@ -54,12 +61,16 @@ export class MeteringMetricsService {
         this.logger.error(err);
       }
     }
+    await this.metrics.pruneGauges((labels) =>
+      failedMeters.has(meterId(labels['client_id'], labels['slug']))
+    );
 
     this.statsd.timing(
       'metering.metrics_report_all.duration',
       Date.now() - startedAt
     );
-    return { total: meters.length, failed };
+    this.metrics.allDuration.observe((Date.now() - startedAt) / 1000);
+    return { total: meters.length, failed: failedMeters.size };
   }
 
   private logMeter(meter: MeterKey, outcome: MetricsReportOutcome): void {
@@ -91,6 +102,11 @@ export class MeteringMetricsService {
         'metering.metrics_report.duration',
         Date.now() - startedAt,
         { slug: params.slug }
+      );
+      this.metrics.reports.inc({ outcome, slug: params.slug });
+      this.metrics.duration.observe(
+        { slug: params.slug },
+        (Date.now() - startedAt) / 1000
       );
     }
   }
@@ -147,11 +163,23 @@ export class MeteringMetricsService {
       ...tags,
       unit: meter.unit,
     });
+    const labels = { client_id: params.clientId, slug: params.slug };
+    const { series } = this.metrics;
+    series.set(
+      this.metrics.meterLimit,
+      { ...labels, unit: meter.unit },
+      meter.limit
+    );
     for (const { threshold, subjectCount } of notifiedSubjectCounts) {
       this.statsd.gauge('metering.metrics.notified_subjects', subjectCount, {
         ...tags,
         threshold: String(threshold),
       });
+      series.set(
+        this.metrics.notifiedSubjects,
+        { ...labels, threshold: String(threshold) },
+        subjectCount
+      );
     }
   }
 }
