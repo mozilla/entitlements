@@ -15,6 +15,7 @@ import type {
   CounterExpiry,
   CounterIncrement,
   CounterWrites,
+  DedupeKeys,
   DedupeStatus,
   MeterKey,
   MeterSubjectKey,
@@ -31,6 +32,7 @@ import {
   REDIS_CHECKED_AT_KEY,
   REDIS_FULLY_POPULATED_KEY,
   REDIS_RUN_ID_KEY,
+  isDedupeStoredValue,
   meterWindowKey,
   sessionKey,
 } from './utils/redisKeys';
@@ -56,6 +58,20 @@ for index, key in ipairs(KEYS) do
 end
 return #KEYS
 `;
+
+function dedupeStatus(
+  claimReply: unknown,
+  value: unknown,
+  otherFormatValue: unknown
+): DedupeStatus {
+  if (isDedupeStoredValue(value) || isDedupeStoredValue(otherFormatValue)) {
+    return 'duplicate';
+  }
+  if (claimReply !== 'OK' || otherFormatValue !== null) {
+    return 'pending';
+  }
+  return 'claimed';
+}
 
 export interface PopulationState {
   fullyPopulated: boolean;
@@ -168,13 +184,13 @@ export class UsageCountersManager implements OnApplicationShutdown {
     );
   }
 
-  async claim(keys: string[]): Promise<DedupeStatus[]> {
+  async claim(keys: DedupeKeys[]): Promise<DedupeStatus[]> {
     if (keys.length === 0) {
       return [];
     }
 
     const claims = this.redis.pipeline();
-    for (const key of keys) {
+    for (const { key, otherFormatKey } of keys) {
       claims.set(
         key,
         DEDUPE_CLAIMED_VALUE,
@@ -183,17 +199,17 @@ export class UsageCountersManager implements OnApplicationShutdown {
         'NX'
       );
       claims.get(key);
+      claims.get(otherFormatKey);
     }
     const replies = await this.exec(claims, 'claim');
 
-    return keys.map((_, index) => {
-      if (replies[index * 2] === 'OK') {
-        return 'claimed';
-      }
-      return replies[index * 2 + 1] === DEDUPE_STORED_VALUE
-        ? 'duplicate'
-        : 'pending';
-    });
+    return keys.map((_, index) =>
+      dedupeStatus(
+        replies[index * 3],
+        replies[index * 3 + 1],
+        replies[index * 3 + 2]
+      )
+    );
   }
 
   async confirm(keys: string[], counterWrites: CounterWrites): Promise<void> {

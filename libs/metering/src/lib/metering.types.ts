@@ -27,6 +27,11 @@ export interface SumUsageParams extends MeterKey {
 
 export type DedupeStatus = 'claimed' | 'duplicate' | 'pending';
 
+export interface DedupeKeys {
+  key: string;
+  otherFormatKey: string;
+}
+
 export interface PubSubMessage {
   data: Buffer;
   ack(): void;

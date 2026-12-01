@@ -21,7 +21,11 @@ import {
   hourCountersExpireAt,
   sessionExpireAt,
 } from './utils/counterExpiry';
-import { dayCountersKey, dedupeKey, hourCountersKey } from './utils/redisKeys';
+import {
+  dayCountersKey,
+  hourCountersKey,
+  legacyDedupeKey,
+} from './utils/redisKeys';
 import { resolveWindow } from './utils/resolveWindow';
 import {
   dayField,
@@ -156,7 +160,7 @@ export class UsageRefillManager {
         continue;
       }
       await batch.add({
-        key: dedupeKey(row.client_id, row.event_id_hash),
+        key: legacyDedupeKey(row.client_id, row.event_id_hash),
         ttlSeconds: remainingSeconds,
       });
     }

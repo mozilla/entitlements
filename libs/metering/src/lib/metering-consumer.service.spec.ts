@@ -24,12 +24,17 @@ import {
 import { MeteringConsumerService } from './metering-consumer.service';
 import { MeteringEventsManager } from './metering-events.manager';
 import { ClickHouseError, UsageCountersError } from './metering.error';
-import type { DedupeStatus, PubSubMessage } from './metering.types';
+import type { DedupeKeys, DedupeStatus, PubSubMessage } from './metering.types';
 import { UsageCountersManager } from './usage-counters.manager';
 import { MeteringPubSubClient } from './metering-pubsub.provider';
 import { dayCountersExpireAt } from './utils/counterExpiry';
 import { hashEventId } from './utils/hashEventId';
-import { dayCountersKey, dedupeKey, sessionKey } from './utils/redisKeys';
+import {
+  dayCountersKey,
+  dedupeKey,
+  legacyDedupeKey,
+  sessionKey,
+} from './utils/redisKeys';
 
 jest.mock('@sentry/nestjs', () => ({
   captureException: jest.fn(),
@@ -37,6 +42,14 @@ jest.mock('@sentry/nestjs', () => ({
     callback({ setExtra: jest.fn() })
   ),
 }));
+
+function dedupeKeysFor(clientId: string, eventId: string): DedupeKeys {
+  const eventIdHash = hashEventId(eventId);
+  return {
+    key: legacyDedupeKey(clientId, eventIdHash),
+    otherFormatKey: dedupeKey(clientId, eventIdHash),
+  };
+}
 
 function messageFor(payload: unknown): PubSubMessage & {
   ack: jest.Mock;
@@ -267,8 +280,8 @@ describe('MeteringConsumerService', () => {
       await service.flushNow();
 
       expect(usageCountersManager.claim).toHaveBeenCalledWith([
-        dedupeKey('vpn', hashEventId('event-1')),
-        dedupeKey('relay', hashEventId('event-2')),
+        dedupeKeysFor('vpn', 'event-1'),
+        dedupeKeysFor('relay', 'event-2'),
       ]);
     });
 
@@ -282,8 +295,8 @@ describe('MeteringConsumerService', () => {
       await service.flushNow();
 
       expect(usageCountersManager.claim).toHaveBeenCalledWith([
-        dedupeKey('a', hashEventId('b:c')),
-        dedupeKey('a:b', hashEventId('c')),
+        dedupeKeysFor('a', 'b:c'),
+        dedupeKeysFor('a:b', 'c'),
       ]);
     });
 
@@ -296,7 +309,7 @@ describe('MeteringConsumerService', () => {
       await service.flushNow();
 
       expect(usageCountersManager.claim).toHaveBeenCalledWith([
-        dedupeKey('vpn', hashEventId('event-1')),
+        dedupeKeysFor('vpn', 'event-1'),
       ]);
       expect(meteringEventsManager.insertEvents).toHaveBeenCalledTimes(1);
       expect(meteringEventsManager.insertEvents.mock.calls[0][0]).toHaveLength(
@@ -376,7 +389,7 @@ describe('MeteringConsumerService', () => {
 
       const counterKey = dayCountersKey(WIRE_EVENT, '2026-05');
       expect(usageCountersManager.confirm).toHaveBeenCalledWith(
-        [dedupeKey('vpn', hashEventId('event-1'))],
+        [dedupeKeysFor('vpn', 'event-1').key],
         {
           increments: [{ key: counterKey, field: 'd7', amount: 5 }],
           expiries: [
@@ -412,7 +425,7 @@ describe('MeteringConsumerService', () => {
 
       expect(meteringEventsManager.insertEvents).toHaveBeenCalledTimes(1);
       expect(usageCountersManager.confirm).toHaveBeenCalledWith(
-        [dedupeKey('vpn', hashEventId('event-1'))],
+        [dedupeKeysFor('vpn', 'event-1').key],
         { increments: [], expiries: [], sessionEvents: [] }
       );
       expect(message.ack).toHaveBeenCalled();
@@ -597,7 +610,7 @@ describe('MeteringConsumerService', () => {
 
       expect(meteringEventsManager.insertEvents).not.toHaveBeenCalled();
       expect(usageCountersManager.release).toHaveBeenCalledWith([
-        dedupeKey('vpn', hashEventId('event-1')),
+        dedupeKeysFor('vpn', 'event-1').key,
       ]);
       expect(message.nack).toHaveBeenCalled();
     });
@@ -633,7 +646,7 @@ describe('MeteringConsumerService', () => {
       await service.flushNow();
 
       expect(usageCountersManager.release).toHaveBeenCalledWith([
-        dedupeKey('vpn', hashEventId('event-1')),
+        dedupeKeysFor('vpn', 'event-1').key,
       ]);
       expect(failed.nack).toHaveBeenCalled();
       expect(failed.ack).not.toHaveBeenCalled();
@@ -707,7 +720,7 @@ describe('MeteringConsumerService', () => {
       await service.flushNow();
 
       expect(usageCountersManager.release).toHaveBeenCalledWith([
-        dedupeKey('vpn', hashEventId('event-1')),
+        dedupeKeysFor('vpn', 'event-1').key,
       ]);
       expect(message.nack).toHaveBeenCalled();
       expect(message.ack).not.toHaveBeenCalled();
