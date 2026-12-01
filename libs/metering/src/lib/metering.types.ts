@@ -225,11 +225,6 @@ export interface MetricsReportAllResult {
   failed: number;
 }
 
-export interface FindActiveSubjectCountParams extends MeterKey {
-  from: Date;
-  to: Date;
-}
-
 export interface FindNotifiedSubjectCountsParams extends MeterKey {
   from: Date;
   to: Date;

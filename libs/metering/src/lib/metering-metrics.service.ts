@@ -106,27 +106,15 @@ export class MeteringMetricsService {
       return 'meter-not-configured';
     }
 
-    const today = resolveWindow({ kind: 'calendar', period: 'daily' }, now);
-    const [activeSubjectCountToday, notifiedSubjectCounts] = await Promise.all([
-      this.meteringMetricsManager.findActiveSubjectCount({
-        ...params,
-        from: today.windowStart,
-        to: today.windowEnd,
-      }),
-      this.meteringMetricsManager.findNotifiedSubjectCounts({
+    const notifiedSubjectCounts =
+      await this.meteringMetricsManager.findNotifiedSubjectCounts({
         ...params,
         from: this.currentWindowStart(meter, now),
         to: now,
         thresholds: this.notifiedThresholds(meterResult, meter),
-      }),
-    ]);
+      });
 
-    this.sendGauges(
-      params,
-      meter,
-      activeSubjectCountToday,
-      notifiedSubjectCounts
-    );
+    this.sendGauges(params, meter, notifiedSubjectCounts);
     return 'reported';
   }
 
@@ -152,7 +140,6 @@ export class MeteringMetricsService {
   private sendGauges(
     params: MeterKey,
     meter: StrapiMeter,
-    activeSubjectCountToday: number,
     notifiedSubjectCounts: NotifiedSubjectCount[]
   ): void {
     const tags = { clientId: params.clientId, slug: params.slug };
@@ -160,11 +147,6 @@ export class MeteringMetricsService {
       ...tags,
       unit: meter.unit,
     });
-    this.statsd.gauge(
-      'metering.metrics.active_subjects_today',
-      activeSubjectCountToday,
-      tags
-    );
     for (const { threshold, subjectCount } of notifiedSubjectCounts) {
       this.statsd.gauge('metering.metrics.notified_subjects', subjectCount, {
         ...tags,
