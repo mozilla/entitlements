@@ -297,7 +297,7 @@ describe('UsageCountersManager claims and confirms against a real Redis', () => 
     await expect(raw.get(`${CLAIMS_KEY_PREFIX}vpn:e1`)).resolves.toBe('0');
 
     await manager.confirm(['vpn:e1'], NO_COUNTER_WRITES);
-    await expect(raw.get(`${CLAIMS_KEY_PREFIX}vpn:e1`)).resolves.toBe('stored');
+    await expect(raw.get(`${CLAIMS_KEY_PREFIX}vpn:e1`)).resolves.toBe('1');
   });
 
   describe('isIngestAllowed', () => {

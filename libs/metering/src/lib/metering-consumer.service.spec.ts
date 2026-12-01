@@ -46,8 +46,8 @@ jest.mock('@sentry/nestjs', () => ({
 function dedupeKeysFor(clientId: string, eventId: string): DedupeKeys {
   const eventIdHash = hashEventId(eventId);
   return {
-    key: legacyDedupeKey(clientId, eventIdHash),
-    otherFormatKey: dedupeKey(clientId, eventIdHash),
+    key: dedupeKey(clientId, eventIdHash),
+    otherFormatKey: legacyDedupeKey(clientId, eventIdHash),
   };
 }
 
