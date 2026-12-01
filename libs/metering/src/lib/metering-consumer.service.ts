@@ -32,13 +32,14 @@ import { BatchBuffer } from './utils/batchBuffer';
 import { buildCounterWrites } from './utils/buildCounterWrites';
 import { hashEventId } from './utils/hashEventId';
 import { parseWireEvent } from './utils/parseWireEvent';
-import { dedupeKey } from './utils/redisKeys';
+import { dedupeKey, legacyDedupeKey } from './utils/redisKeys';
 
 interface BufferedMessage {
   message: PubSubMessage;
   event: MeteringWireEvent;
   eventIdHash: string;
   key: string;
+  otherFormatKey: string;
 }
 
 interface ClassifiedBatch {
@@ -134,7 +135,8 @@ export class MeteringConsumerService
       message,
       event,
       eventIdHash,
-      key: dedupeKey(event.clientId, eventIdHash),
+      key: legacyDedupeKey(event.clientId, eventIdHash),
+      otherFormatKey: dedupeKey(event.clientId, eventIdHash),
     });
   }
 
@@ -199,7 +201,7 @@ export class MeteringConsumerService
 
     const candidates = Array.from(firstByKey.values());
     const statuses = await this.usageCountersManager.claim(
-      candidates.map((candidate) => candidate.key)
+      candidates.map(({ key, otherFormatKey }) => ({ key, otherFormatKey }))
     );
 
     const fresh: BufferedMessage[] = [];

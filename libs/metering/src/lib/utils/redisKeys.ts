@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+import * as crypto from 'node:crypto';
+
 import type { MeterSubjectKey } from '../metering.types';
 
 export const REDIS_FULLY_POPULATED_KEY = 'redis-fully-populated';
@@ -9,10 +11,24 @@ export const INGEST_PAUSED_KEY = 'ingest-paused';
 export const REDIS_RUN_ID_KEY = 'redis-run-id';
 export const REDIS_CHECKED_AT_KEY = 'redis-checked-at';
 
-export const DEDUPE_CLAIMED_VALUE = 'claimed';
+export const DEDUPE_CLAIMED_VALUE = '0';
 export const DEDUPE_STORED_VALUE = 'stored';
 
+export function isDedupeStoredValue(value: unknown): boolean {
+  return value === DEDUPE_STORED_VALUE || value === '1';
+}
+
 export function dedupeKey(clientId: string, eventIdHash: string): string {
+  const hash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify([clientId, eventIdHash]), 'utf8')
+    .digest()
+    .subarray(0, 8)
+    .toString('base64url');
+  return `d:${hash}`;
+}
+
+export function legacyDedupeKey(clientId: string, eventIdHash: string): string {
   return `dedupe:${JSON.stringify([clientId, eventIdHash])}`;
 }
 

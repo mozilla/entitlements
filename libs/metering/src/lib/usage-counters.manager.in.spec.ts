@@ -12,7 +12,11 @@ import {
   MockMeteringRedisConfig,
   MeteringRedisConfig,
 } from './metering-redis.config';
-import type { CounterWrites, SessionEventWrite } from './metering.types';
+import type {
+  CounterWrites,
+  DedupeKeys,
+  SessionEventWrite,
+} from './metering.types';
 import { UsageCountersManager } from './usage-counters.manager';
 import { buildCounterWrites } from './utils/buildCounterWrites';
 import { parseRedisRunId } from './utils/parseRedisRunId';
@@ -49,6 +53,12 @@ function sessionWrites(...events: SessionEventWrite[]): CounterWrites {
 }
 
 const CLAIMS_KEY_PREFIX = 'test-metering:dedupe:';
+const VPN_E1: DedupeKeys = { key: 'vpn:e1', otherFormatKey: 'd:vpn-e1' };
+const VPN_E1_OTHER_FORMAT: DedupeKeys = {
+  key: 'd:vpn-e1',
+  otherFormatKey: 'vpn:e1',
+};
+const RELAY_E1: DedupeKeys = { key: 'relay:e1', otherFormatKey: 'd:relay-e1' };
 
 const CONFIG: MeteringRedisConfig = {
   ...MockMeteringRedisConfig,
@@ -211,38 +221,62 @@ describe('UsageCountersManager claims and confirms against a real Redis', () => 
   });
 
   it('claims a key the first time it is seen', async () => {
-    await expect(manager.claim(['vpn:e1'])).resolves.toEqual(['claimed']);
+    await expect(manager.claim([VPN_E1])).resolves.toEqual(['claimed']);
   });
 
   it('reports pending while an earlier claim has not been confirmed', async () => {
-    await manager.claim(['vpn:e1']);
+    await manager.claim([VPN_E1]);
 
-    await expect(manager.claim(['vpn:e1'])).resolves.toEqual(['pending']);
+    await expect(manager.claim([VPN_E1])).resolves.toEqual(['pending']);
   });
 
   it('reports a duplicate once the claim has been confirmed', async () => {
-    await manager.claim(['vpn:e1']);
+    await manager.claim([VPN_E1]);
     await manager.confirm(['vpn:e1'], NO_COUNTER_WRITES);
 
-    await expect(manager.claim(['vpn:e1'])).resolves.toEqual(['duplicate']);
+    await expect(manager.claim([VPN_E1])).resolves.toEqual(['duplicate']);
+  });
+
+  it('reports a duplicate for a key stored as 1', async () => {
+    await raw.set(
+      `${CLAIMS_KEY_PREFIX}vpn:e1`,
+      '1',
+      'EX',
+      CONFIG.dedupeTtlSeconds
+    );
+
+    await expect(manager.claim([VPN_E1])).resolves.toEqual(['duplicate']);
+  });
+
+  it('reports a duplicate once the other format has been confirmed', async () => {
+    await manager.claim([VPN_E1_OTHER_FORMAT]);
+    await manager.confirm(['d:vpn-e1'], NO_COUNTER_WRITES);
+
+    await expect(manager.claim([VPN_E1])).resolves.toEqual(['duplicate']);
+  });
+
+  it('reports pending while the other format holds an unconfirmed claim', async () => {
+    await manager.claim([VPN_E1_OTHER_FORMAT]);
+
+    await expect(manager.claim([VPN_E1])).resolves.toEqual(['pending']);
   });
 
   it('makes a released key claimable again', async () => {
-    await manager.claim(['vpn:e1']);
+    await manager.claim([VPN_E1]);
     await manager.release(['vpn:e1']);
 
-    await expect(manager.claim(['vpn:e1'])).resolves.toEqual(['claimed']);
+    await expect(manager.claim([VPN_E1])).resolves.toEqual(['claimed']);
   });
 
   it('treats the same event id under two clients as two events', async () => {
-    await expect(manager.claim(['vpn:e1', 'relay:e1'])).resolves.toEqual([
+    await expect(manager.claim([VPN_E1, RELAY_E1])).resolves.toEqual([
       'claimed',
       'claimed',
     ]);
   });
 
   it('holds an unconfirmed claim only for the short claim TTL', async () => {
-    await manager.claim(['vpn:e1']);
+    await manager.claim([VPN_E1]);
 
     const ttlMs = await raw.pttl(`${CLAIMS_KEY_PREFIX}vpn:e1`);
     expect(ttlMs).toBeGreaterThan(0);
@@ -250,7 +284,7 @@ describe('UsageCountersManager claims and confirms against a real Redis', () => 
   });
 
   it('extends a confirmed claim to the full dedupe TTL', async () => {
-    await manager.claim(['vpn:e1']);
+    await manager.claim([VPN_E1]);
     await manager.confirm(['vpn:e1'], NO_COUNTER_WRITES);
 
     const ttlMs = await raw.pttl(`${CLAIMS_KEY_PREFIX}vpn:e1`);
@@ -259,10 +293,8 @@ describe('UsageCountersManager claims and confirms against a real Redis', () => 
   });
 
   it('namespaces every key under the configured prefix', async () => {
-    await manager.claim(['vpn:e1']);
-    await expect(raw.get(`${CLAIMS_KEY_PREFIX}vpn:e1`)).resolves.toBe(
-      'claimed'
-    );
+    await manager.claim([VPN_E1]);
+    await expect(raw.get(`${CLAIMS_KEY_PREFIX}vpn:e1`)).resolves.toBe('0');
 
     await manager.confirm(['vpn:e1'], NO_COUNTER_WRITES);
     await expect(raw.get(`${CLAIMS_KEY_PREFIX}vpn:e1`)).resolves.toBe('stored');

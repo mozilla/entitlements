@@ -15,7 +15,11 @@ import {
 } from './metering-redis.config';
 import { MeteringRedisClient } from './metering-redis.provider';
 import { UsageCountersError } from './metering.error';
-import type { CounterWrites, MeteringRedis } from './metering.types';
+import type {
+  CounterWrites,
+  DedupeKeys,
+  MeteringRedis,
+} from './metering.types';
 import { UsageCountersManager } from './usage-counters.manager';
 
 const KEY = { clientId: 'vpn', slug: 'chat', subject: 'user-1' };
@@ -422,27 +426,34 @@ describe('UsageCountersManager', () => {
   });
 
   describe('claim', () => {
+    const E1: DedupeKeys = { key: 'vpn:e1', otherFormatKey: 'd:e1' };
+    const E2: DedupeKeys = { key: 'vpn:e2', otherFormatKey: 'd:e2' };
+    const E3: DedupeKeys = { key: 'vpn:e3', otherFormatKey: 'd:e3' };
+
     it('returns claimed for keys that were newly set', async () => {
       replyWith([
         [null, 'OK'],
-        [null, 'claimed'],
+        [null, '0'],
+        [null, null],
         [null, 'OK'],
-        [null, 'claimed'],
+        [null, '0'],
+        [null, null],
       ]);
 
-      await expect(manager.claim(['vpn:e1', 'vpn:e2'])).resolves.toEqual([
+      await expect(manager.claim([E1, E2])).resolves.toEqual([
         'claimed',
         'claimed',
       ]);
     });
 
-    it('claims and reads each key in a single round trip', async () => {
+    it('claims the key and reads both formats in a single round trip', async () => {
       replyWith([
         [null, 'OK'],
-        [null, 'claimed'],
+        [null, '0'],
+        [null, null],
       ]);
 
-      await manager.claim(['vpn:e1']);
+      await manager.claim([E1]);
 
       expect(redis.pipeline).toHaveBeenCalledTimes(1);
       expect(commands).toEqual([
@@ -450,47 +461,87 @@ describe('UsageCountersManager', () => {
           command: 'set',
           args: [
             'vpn:e1',
-            'claimed',
+            '0',
             'EX',
             MockMeteringRedisConfig.claimTtlSeconds,
             'NX',
           ],
         },
         { command: 'get', args: ['vpn:e1'] },
+        { command: 'get', args: ['d:e1'] },
       ]);
     });
 
-    it('marks an already-stored key as a duplicate', async () => {
-      replyWith([
-        [null, null],
-        [null, 'stored'],
-      ]);
+    it.each(['stored', '1'])(
+      'marks a key already stored as %s as a duplicate',
+      async (value) => {
+        replyWith([
+          [null, null],
+          [null, value],
+          [null, null],
+        ]);
 
-      await expect(manager.claim(['vpn:e1'])).resolves.toEqual(['duplicate']);
-    });
+        await expect(manager.claim([E1])).resolves.toEqual(['duplicate']);
+      }
+    );
 
-    it('marks a key claimed by an unfinished batch as pending', async () => {
-      replyWith([
-        [null, null],
-        [null, 'claimed'],
-      ]);
+    it.each(['stored', '1'])(
+      'marks a key stored as %s in the other format as a duplicate',
+      async (value) => {
+        replyWith([
+          [null, 'OK'],
+          [null, '0'],
+          [null, value],
+        ]);
 
-      await expect(manager.claim(['vpn:e1'])).resolves.toEqual(['pending']);
-    });
+        await expect(manager.claim([E1])).resolves.toEqual(['duplicate']);
+      }
+    );
+
+    it.each(['0', 'claimed'])(
+      'marks a key claimed as %s by an unfinished batch as pending',
+      async (value) => {
+        replyWith([
+          [null, null],
+          [null, value],
+          [null, null],
+        ]);
+
+        await expect(manager.claim([E1])).resolves.toEqual(['pending']);
+      }
+    );
+
+    it.each(['0', 'claimed'])(
+      'marks a key claimed as %s in the other format as pending',
+      async (value) => {
+        replyWith([
+          [null, 'OK'],
+          [null, '0'],
+          [null, value],
+        ]);
+
+        await expect(manager.claim([E1])).resolves.toEqual(['pending']);
+      }
+    );
 
     it('keeps statuses aligned when claims and duplicates are mixed', async () => {
       replyWith([
         [null, null],
         [null, 'stored'],
-        [null, 'OK'],
-        [null, 'claimed'],
         [null, null],
-        [null, 'claimed'],
+        [null, 'OK'],
+        [null, '0'],
+        [null, null],
+        [null, null],
+        [null, '0'],
+        [null, null],
       ]);
 
-      await expect(
-        manager.claim(['vpn:e1', 'vpn:e2', 'vpn:e3'])
-      ).resolves.toEqual(['duplicate', 'claimed', 'pending']);
+      await expect(manager.claim([E1, E2, E3])).resolves.toEqual([
+        'duplicate',
+        'claimed',
+        'pending',
+      ]);
     });
 
     it('makes no redis calls for an empty key list', async () => {
@@ -504,17 +555,13 @@ describe('UsageCountersManager', () => {
         rejectingRedisPipeline(new Error('connection closed'))
       );
 
-      await expect(manager.claim(['vpn:e1'])).rejects.toThrow(
-        UsageCountersError
-      );
+      await expect(manager.claim([E1])).rejects.toThrow(UsageCountersError);
     });
 
     it('wraps a per-command redis error in UsageCountersError', async () => {
       replyWith([[new Error('OOM'), null]]);
 
-      await expect(manager.claim(['vpn:e1'])).rejects.toThrow(
-        UsageCountersError
-      );
+      await expect(manager.claim([E1])).rejects.toThrow(UsageCountersError);
     });
   });
 
