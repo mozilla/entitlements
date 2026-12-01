@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import type { PubSub } from '@google-cloud/pubsub';
+import { Logger, type LoggerService } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
 import {
@@ -33,11 +34,13 @@ describe('MeteringPublisherManager', () => {
   let publishMessage: jest.Mock;
   let topic: jest.Mock;
   let statsd: jest.Mocked<Pick<StatsD, 'increment'>>;
+  let logger: jest.Mocked<Pick<LoggerService, 'warn'>>;
 
   beforeEach(async () => {
     publishMessage = jest.fn().mockResolvedValue('message-id');
     topic = jest.fn().mockReturnValue({ publishMessage });
     statsd = { increment: jest.fn() };
+    logger = { warn: jest.fn() };
 
     const pubsub: Pick<PubSub, 'topic'> = { topic };
 
@@ -47,6 +50,7 @@ describe('MeteringPublisherManager', () => {
         { provide: MeteringPubSubConfig, useValue: MockMeteringPubSubConfig },
         { provide: MeteringPubSubClient, useValue: pubsub },
         { provide: StatsDService, useValue: statsd },
+        { provide: Logger, useValue: logger },
       ],
     }).compile();
 
@@ -121,6 +125,20 @@ describe('MeteringPublisherManager', () => {
     expect(statsd.increment).toHaveBeenCalledWith(
       'metering.publisher.publish_error'
     );
+  });
+
+  it('logs the publish failure as a warning', async () => {
+    const failure = new Error('4 DEADLINE_EXCEEDED: publish timed out');
+    publishMessage.mockRejectedValue(failure);
+
+    await expect(manager.publish(EVENT)).rejects.toThrow(PublishError);
+    expect(logger.warn).toHaveBeenCalledWith(failure);
+  });
+
+  it('does not log a successful publish', async () => {
+    await manager.publish(EVENT);
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('wraps a non-Error rejection in PublishError', async () => {

@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { LoggerService } from '@nestjs/common';
 import { RateLimiterRes } from 'rate-limiter-flexible';
 import { z } from 'zod';
 
@@ -56,7 +57,8 @@ export class ClickHouseClient {
     clickHouseConfig: ClickHouseConfig,
     @Inject(StatsDService) private readonly statsd: StatsD,
     @Inject(ClickHouseRateLimitersToken)
-    private readonly rateLimiters: ClickHouseRateLimiters
+    private readonly rateLimiters: ClickHouseRateLimiters,
+    @Inject(Logger) private readonly logger: LoggerService
   ) {
     this.endpoint = clickHouseConfig.url;
     this.timeoutMs = clickHouseConfig.requestTimeoutMs;
@@ -196,6 +198,7 @@ export class ClickHouseClient {
         operation,
         budget,
       });
+      this.logger.warn(toError(rejection));
       if (budget !== 'write') {
         throw new ClickHouseRateLimitError(operation);
       }

@@ -4,6 +4,7 @@
 
 import 'reflect-metadata';
 
+import { Logger } from '@nestjs/common';
 import { RateLimiterMemory } from 'rate-limiter-flexible';
 
 import { StatsD } from '@entitlements/shared/metrics/statsd';
@@ -96,7 +97,8 @@ export function integrationClickHouseClient(): ClickHouseClient {
   return new ClickHouseClient(
     INTEGRATION_CLICKHOUSE_CONFIG,
     new StatsD({ mock: true }),
-    integrationClickHouseRateLimiters()
+    integrationClickHouseRateLimiters(),
+    new Logger()
   );
 }
 
