@@ -288,7 +288,7 @@ describe('UsageRefillManager', () => {
       ).resolves.toBe(1);
       expect(countersManager.writeDedupeKeys).toHaveBeenCalledWith([
         {
-          key: 'dedupe:["vpn","1234"]',
+          key: 'd:DmTi7xC5Qi8',
           ttlSeconds: MockMeteringRedisConfig.dedupeTtlSeconds - 60,
         },
       ]);

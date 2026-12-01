@@ -12,10 +12,10 @@ export const REDIS_RUN_ID_KEY = 'redis-run-id';
 export const REDIS_CHECKED_AT_KEY = 'redis-checked-at';
 
 export const DEDUPE_CLAIMED_VALUE = '0';
-export const DEDUPE_STORED_VALUE = 'stored';
+export const DEDUPE_STORED_VALUE = '1';
 
 export function isDedupeStoredValue(value: unknown): boolean {
-  return value === DEDUPE_STORED_VALUE || value === '1';
+  return value === DEDUPE_STORED_VALUE || value === 'stored';
 }
 
 export function dedupeKey(clientId: string, eventIdHash: string): string {

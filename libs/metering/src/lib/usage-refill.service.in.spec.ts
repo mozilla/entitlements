@@ -40,6 +40,7 @@ import { UsageRefillManager } from './usage-refill.manager';
 import { UsageRefillRepository } from './usage-refill.repository';
 import { UsageRefillService } from './usage-refill.service';
 import { hashEventId } from './utils/hashEventId';
+import { dedupeKey } from './utils/redisKeys';
 import { resolveWindow } from './utils/resolveWindow';
 
 const REDIS_HOST = process.env['REDIS_TEST_HOST'] ?? 'localhost';
@@ -218,10 +219,8 @@ describeIntegration(
         await service.refillIfNeeded(now);
 
         await expect(
-          prefixed.get(
-            `dedupe:${JSON.stringify([CLIENT_ID, hashEventId('m1')])}`
-          )
-        ).resolves.toBe('stored');
+          prefixed.get(dedupeKey(CLIENT_ID, hashEventId('m1')))
+        ).resolves.toBe('1');
       });
 
       it('leaves ingest resumed and Redis marked fully populated', async () => {

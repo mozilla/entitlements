@@ -574,12 +574,7 @@ describe('UsageCountersManager', () => {
       expect(commands).toEqual([
         {
           command: 'set',
-          args: [
-            'vpn:e1',
-            'stored',
-            'EX',
-            MockMeteringRedisConfig.dedupeTtlSeconds,
-          ],
+          args: ['vpn:e1', '1', 'EX', MockMeteringRedisConfig.dedupeTtlSeconds],
         },
       ]);
     });
@@ -891,7 +886,7 @@ describe('UsageCountersManager', () => {
       ]);
 
       expect(commands).toEqual([
-        { command: 'set', args: ['dedupe:["vpn","1"]', 'stored', 'EX', 500] },
+        { command: 'set', args: ['dedupe:["vpn","1"]', '1', 'EX', 500] },
       ]);
     });
 
