@@ -5,6 +5,7 @@
 import 'reflect-metadata';
 
 import { Logger } from '@nestjs/common';
+import type { Registry } from '@prometheus-io/client';
 import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { z } from 'zod';
 
@@ -12,12 +13,14 @@ import { StatsD } from '@entitlements/shared/metrics/statsd';
 
 import { ClickHouseClient } from './clickhouse.client';
 import { ClickHouseConfig } from './clickhouse.config';
+import { ClickHouseMetrics } from './clickhouse.metrics';
 import {
   ClickHouseError,
   ClickHouseRateLimitError,
   ClickHouseTableNameError,
 } from './metering.error';
 import type { ClickHouseRateLimiters } from './metering.types';
+import { incrementedMetricValues, testMetrics } from '../testing';
 
 const rowSchema = z.object({ subject: z.string(), usage: z.number() });
 
@@ -29,6 +32,8 @@ describe('ClickHouseClient', () => {
   let logger: Logger;
   let warn: jest.SpyInstance;
   let rateLimiters: ClickHouseRateLimiters;
+  let registry: Registry;
+  let metrics: ClickHouseMetrics;
 
   const config: ClickHouseConfig = {
     url: 'https://clickhouse.example.com:8443',
@@ -79,7 +84,14 @@ describe('ClickHouseClient', () => {
         duration: 60,
       }),
     };
-    client = new ClickHouseClient(config, statsd, rateLimiters, logger);
+    ({ registry, metrics } = testMetrics(ClickHouseMetrics));
+    client = new ClickHouseClient(
+      config,
+      statsd,
+      metrics,
+      rateLimiters,
+      logger
+    );
   });
 
   afterEach(() => {
@@ -167,6 +179,7 @@ describe('ClickHouseClient', () => {
           password: undefined,
         },
         statsd,
+        metrics,
         rateLimiters,
         logger
       );
@@ -320,6 +333,19 @@ describe('ClickHouseClient', () => {
       );
     });
 
+    it('records a rejection in Prometheus with its operation and budget', async () => {
+      await spendReadBudget();
+
+      await client.query({ sql: 'SELECT 1', rowSchema }).catch(() => undefined);
+
+      expect(
+        await incrementedMetricValues(
+          registry,
+          'metering_clickhouse_limit_rejected_total'
+        )
+      ).toEqual([{ value: 1, labels: { operation: 'query', budget: 'read' } }]);
+    });
+
     it('draws usage fallback reads from their own budget, independent of reads', async () => {
       await spendReadBudget();
 
@@ -434,6 +460,21 @@ describe('ClickHouseClient', () => {
         client.query({ sql: 'SELECT 1', rowSchema })
       ).rejects.toThrow(ClickHouseRateLimitError);
       expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('records a limiter store failure in Prometheus with its operation and budget', async () => {
+      jest
+        .spyOn(rateLimiters.read, 'consume')
+        .mockRejectedValue(new Error('redis unavailable'));
+
+      await client.query({ sql: 'SELECT 1', rowSchema }).catch(() => undefined);
+
+      expect(
+        await incrementedMetricValues(
+          registry,
+          'metering_clickhouse_limiter_errors_total'
+        )
+      ).toEqual([{ value: 1, labels: { operation: 'query', budget: 'read' } }]);
     });
 
     it('draws streams from the read budget', async () => {
