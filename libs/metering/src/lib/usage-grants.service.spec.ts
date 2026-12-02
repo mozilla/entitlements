@@ -17,6 +17,7 @@ import {
 import {
   MeterNotConfiguredError,
   UsageGrantLifetimeNotSupportedError,
+  UsageGrantNotFoundError,
 } from './metering.error';
 import { UsageGrantsManager } from './usage-grants.manager';
 import { UsageGrantsService } from './usage-grants.service';
@@ -27,7 +28,10 @@ describe('UsageGrantsService', () => {
     Pick<MeteringConfigurationManager, 'getMeterBySlug'>
   >;
   let usageGrantsManager: jest.Mocked<
-    Pick<UsageGrantsManager, 'createGrant' | 'listGrants' | 'deleteGrant'>
+    Pick<
+      UsageGrantsManager,
+      'createGrant' | 'listGrants' | 'getGrant' | 'deleteGrant'
+    >
   >;
   const now = new Date('2026-05-15T12:00:00.000Z');
 
@@ -36,6 +40,7 @@ describe('UsageGrantsService', () => {
     usageGrantsManager = {
       createGrant: jest.fn(),
       listGrants: jest.fn(),
+      getGrant: jest.fn(),
       deleteGrant: jest.fn(),
     };
 
@@ -175,22 +180,42 @@ describe('UsageGrantsService', () => {
       ).rejects.toThrow(MeterNotConfiguredError);
       expect(usageGrantsManager.createGrant).not.toHaveBeenCalled();
     });
+
+    it('rejects a client the meter does not authorize with MeterNotConfiguredError and creates nothing', async () => {
+      const request = CreateUsageGrantRequestFactory({ slug: 'tokens' });
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+        StrapiMeterFactory({
+          slug: 'tokens',
+          authorizedClients: [{ clientId: 'rp-2' }],
+        })
+      );
+
+      await expect(
+        service.createGrant({ request, grantedBy: 'rp-1' }, now)
+      ).rejects.toThrow(MeterNotConfiguredError);
+      expect(usageGrantsManager.createGrant).not.toHaveBeenCalled();
+    });
   });
 
   describe('listGrants', () => {
     it('maps records to DTOs with an active flag computed at the given time', async () => {
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+        StrapiMeterFactory({ slug: 'tokens' })
+      );
       usageGrantsManager.listGrants.mockResolvedValue([
         UsageGrantRecordFactory({
           id: 'active-grant',
+          slug: 'tokens',
           expiresAt: Timestamp.fromDate(new Date('2026-06-01T00:00:00.000Z')),
         }),
         UsageGrantRecordFactory({
           id: 'expired-grant',
+          slug: 'tokens',
           expiresAt: Timestamp.fromDate(new Date('2026-05-01T00:00:00.000Z')),
         }),
       ]);
 
-      const result = await service.listGrants('user-1', 'tokens', now);
+      const result = await service.listGrants('rp-1', 'user-1', 'tokens', now);
 
       expect(usageGrantsManager.listGrants).toHaveBeenCalledWith(
         'user-1',
@@ -201,15 +226,134 @@ describe('UsageGrantsService', () => {
         ['expired-grant', false],
       ]);
     });
+
+    it('drops grants on meters that do not authorize the client', async () => {
+      meteringConfigurationManager.getMeterBySlug.mockImplementation((slug) =>
+        Promise.resolve(
+          StrapiMeterFactory({
+            slug,
+            authorizedClients:
+              slug === 'tokens'
+                ? [{ clientId: 'rp-1' }]
+                : [{ clientId: 'rp-2' }],
+          })
+        )
+      );
+      usageGrantsManager.listGrants.mockResolvedValue([
+        UsageGrantRecordFactory({ id: 'tokens-grant', slug: 'tokens' }),
+        UsageGrantRecordFactory({ id: 'seats-grant', slug: 'seats' }),
+      ]);
+
+      const result = await service.listGrants('rp-1', 'user-1', undefined, now);
+
+      expect(result.map((grant) => grant.id)).toEqual(['tokens-grant']);
+    });
+
+    it('drops grants on slugs that are not configured', async () => {
+      meteringConfigurationManager.getMeterBySlug.mockImplementation((slug) =>
+        Promise.resolve(slug === 'tokens' ? StrapiMeterFactory({ slug }) : null)
+      );
+      usageGrantsManager.listGrants.mockResolvedValue([
+        UsageGrantRecordFactory({ id: 'tokens-grant', slug: 'tokens' }),
+        UsageGrantRecordFactory({ id: 'removed-grant', slug: 'removed' }),
+      ]);
+
+      const result = await service.listGrants('rp-1', 'user-1', undefined, now);
+
+      expect(result.map((grant) => grant.id)).toEqual(['tokens-grant']);
+    });
+
+    it('looks up each distinct slug once', async () => {
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+        StrapiMeterFactory({ slug: 'tokens' })
+      );
+      usageGrantsManager.listGrants.mockResolvedValue([
+        UsageGrantRecordFactory({ slug: 'tokens' }),
+        UsageGrantRecordFactory({ slug: 'tokens' }),
+      ]);
+
+      await service.listGrants('rp-1', 'user-1', undefined, now);
+
+      expect(meteringConfigurationManager.getMeterBySlug).toHaveBeenCalledTimes(
+        1
+      );
+      expect(meteringConfigurationManager.getMeterBySlug).toHaveBeenCalledWith(
+        'tokens'
+      );
+    });
+
+    it('propagates a meter lookup failure', async () => {
+      const error = new Error('Strapi unavailable');
+      meteringConfigurationManager.getMeterBySlug.mockRejectedValue(error);
+      usageGrantsManager.listGrants.mockResolvedValue([
+        UsageGrantRecordFactory({ slug: 'tokens' }),
+      ]);
+
+      await expect(
+        service.listGrants('rp-1', 'user-1', undefined, now)
+      ).rejects.toBe(error);
+    });
   });
 
   describe('deleteGrant', () => {
-    it('delegates to the manager', async () => {
+    it('deletes a grant on a meter that authorizes the client', async () => {
+      usageGrantsManager.getGrant.mockResolvedValue(
+        UsageGrantRecordFactory({ id: 'grant-1', slug: 'tokens' })
+      );
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+        StrapiMeterFactory({
+          slug: 'tokens',
+          authorizedClients: [{ clientId: 'rp-1' }],
+        })
+      );
       usageGrantsManager.deleteGrant.mockResolvedValue(undefined);
 
-      await service.deleteGrant('grant-1');
+      await service.deleteGrant('rp-1', 'grant-1');
 
+      expect(meteringConfigurationManager.getMeterBySlug).toHaveBeenCalledWith(
+        'tokens'
+      );
       expect(usageGrantsManager.deleteGrant).toHaveBeenCalledWith('grant-1');
+    });
+
+    it('throws UsageGrantNotFoundError and deletes nothing when the meter does not authorize the client', async () => {
+      usageGrantsManager.getGrant.mockResolvedValue(
+        UsageGrantRecordFactory({ id: 'grant-1', slug: 'tokens' })
+      );
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+        StrapiMeterFactory({
+          slug: 'tokens',
+          authorizedClients: [{ clientId: 'rp-2' }],
+        })
+      );
+
+      await expect(service.deleteGrant('rp-1', 'grant-1')).rejects.toThrow(
+        UsageGrantNotFoundError
+      );
+      expect(usageGrantsManager.deleteGrant).not.toHaveBeenCalled();
+    });
+
+    it('throws UsageGrantNotFoundError and deletes nothing when the slug is not configured', async () => {
+      usageGrantsManager.getGrant.mockResolvedValue(
+        UsageGrantRecordFactory({ id: 'grant-1', slug: 'removed' })
+      );
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(null);
+
+      await expect(service.deleteGrant('rp-1', 'grant-1')).rejects.toThrow(
+        UsageGrantNotFoundError
+      );
+      expect(usageGrantsManager.deleteGrant).not.toHaveBeenCalled();
+    });
+
+    it('propagates a grant lookup failure and deletes nothing', async () => {
+      usageGrantsManager.getGrant.mockRejectedValue(
+        new UsageGrantNotFoundError('grant-1')
+      );
+
+      await expect(service.deleteGrant('rp-1', 'grant-1')).rejects.toThrow(
+        UsageGrantNotFoundError
+      );
+      expect(usageGrantsManager.deleteGrant).not.toHaveBeenCalled();
     });
   });
 });

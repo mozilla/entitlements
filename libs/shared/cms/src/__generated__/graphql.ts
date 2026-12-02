@@ -737,6 +737,24 @@ export type ComponentAccountsTosAndPrivacyNoticeDetailsInput = {
   termsOfServiceLink: InputMaybe<Scalars['String']['input']>;
 };
 
+export type ComponentEntitlementsAuthorizedClients = {
+  __typename?: 'ComponentEntitlementsAuthorizedClients';
+  clientId: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+};
+
+export type ComponentEntitlementsAuthorizedClientsFiltersInput = {
+  and: InputMaybe<Array<InputMaybe<ComponentEntitlementsAuthorizedClientsFiltersInput>>>;
+  clientId: InputMaybe<StringFilterInput>;
+  not: InputMaybe<ComponentEntitlementsAuthorizedClientsFiltersInput>;
+  or: InputMaybe<Array<InputMaybe<ComponentEntitlementsAuthorizedClientsFiltersInput>>>;
+};
+
+export type ComponentEntitlementsAuthorizedClientsInput = {
+  clientId: InputMaybe<Scalars['String']['input']>;
+  id: InputMaybe<Scalars['ID']['input']>;
+};
+
 export type ComponentEntitlementsWebhooks = {
   __typename?: 'ComponentEntitlementsWebhooks';
   id: Scalars['ID']['output'];
@@ -1183,7 +1201,7 @@ export type FreeTrialRelationResponseCollection = {
   nodes: Array<FreeTrial>;
 };
 
-export type GenericMorph = Access | CancelInterstitialOffer | Capability | ChurnIntervention | CommonContent | ComponentAccountsEmailConfig | ComponentAccountsFeatureFlags | ComponentAccountsIllustrationsTheme | ComponentAccountsImage | ComponentAccountsPageConfig | ComponentAccountsShared | ComponentAccountsSharedBackgrounds | ComponentAccountsTosAndPrivacyNoticeDetails | ComponentEntitlementsWebhooks | ComponentIapAppleProductIDs | ComponentIapGoogleSkUs | ComponentIapStripeLegacyIapPrices | ComponentIapStripePlanChoices | ComponentMatchersEmailList | ComponentOfferingsRankedOfferings | ComponentStripeStripeLegacyPlans | ComponentStripeStripePlanChoices | ComponentStripeStripePromoCodes | CouponConfig | Default | FreeAccessProgram | FreeTrial | I18NLocale | Iap | LegalNotice | Meter | Offering | Purchase | PurchaseDetail | RelyingParty | ReviewWorkflowsWorkflow | ReviewWorkflowsWorkflowStage | Service | Subgroup | UploadFile | UsersPermissionsPermission | UsersPermissionsRole | UsersPermissionsUser;
+export type GenericMorph = Access | CancelInterstitialOffer | Capability | ChurnIntervention | CommonContent | ComponentAccountsEmailConfig | ComponentAccountsFeatureFlags | ComponentAccountsIllustrationsTheme | ComponentAccountsImage | ComponentAccountsPageConfig | ComponentAccountsShared | ComponentAccountsSharedBackgrounds | ComponentAccountsTosAndPrivacyNoticeDetails | ComponentEntitlementsAuthorizedClients | ComponentEntitlementsWebhooks | ComponentIapAppleProductIDs | ComponentIapGoogleSkUs | ComponentIapStripeLegacyIapPrices | ComponentIapStripePlanChoices | ComponentMatchersEmailList | ComponentOfferingsRankedOfferings | ComponentStripeStripeLegacyPlans | ComponentStripeStripePlanChoices | ComponentStripeStripePromoCodes | CouponConfig | Default | FreeAccessProgram | FreeTrial | I18NLocale | Iap | LegalNotice | Meter | Offering | Purchase | PurchaseDetail | RelyingParty | ReviewWorkflowsWorkflow | ReviewWorkflowsWorkflowStage | Service | Subgroup | UploadFile | UsersPermissionsPermission | UsersPermissionsRole | UsersPermissionsUser;
 
 export type I18NLocale = {
   __typename?: 'I18NLocale';
@@ -1399,6 +1417,7 @@ export type LongFilterInput = {
 
 export type Meter = {
   __typename?: 'Meter';
+  authorizedClients: Maybe<Array<Maybe<ComponentEntitlementsAuthorizedClients>>>;
   createdAt: Maybe<Scalars['DateTime']['output']>;
   documentId: Scalars['ID']['output'];
   limit: Scalars['Long']['output'];
@@ -1411,6 +1430,13 @@ export type Meter = {
   windowDurationMinutes: Maybe<Scalars['Int']['output']>;
   windowKind: Enum_Meter_Windowkind;
   windowPeriod: Maybe<Enum_Meter_Windowperiod>;
+};
+
+
+export type MeterAuthorizedClientsArgs = {
+  filters: InputMaybe<ComponentEntitlementsAuthorizedClientsFiltersInput>;
+  pagination?: InputMaybe<PaginationArg>;
+  sort?: InputMaybe<Array<InputMaybe<Scalars['String']['input']>>>;
 };
 
 
@@ -1428,6 +1454,7 @@ export type MeterEntityResponseCollection = {
 
 export type MeterFiltersInput = {
   and: InputMaybe<Array<InputMaybe<MeterFiltersInput>>>;
+  authorizedClients: InputMaybe<ComponentEntitlementsAuthorizedClientsFiltersInput>;
   createdAt: InputMaybe<DateTimeFilterInput>;
   documentId: InputMaybe<IdFilterInput>;
   limit: InputMaybe<LongFilterInput>;
@@ -1445,6 +1472,7 @@ export type MeterFiltersInput = {
 };
 
 export type MeterInput = {
+  authorizedClients: InputMaybe<Array<InputMaybe<ComponentEntitlementsAuthorizedClientsInput>>>;
   limit: InputMaybe<Scalars['Long']['input']>;
   locale: InputMaybe<Scalars['String']['input']>;
   notificationThresholds: InputMaybe<Scalars['String']['input']>;
@@ -3693,7 +3721,7 @@ export type MeterBySlugQueryVariables = Exact<{
 }>;
 
 
-export type MeterBySlugQuery = { __typename?: 'Query', meters: Array<{ __typename?: 'Meter', slug: string, unit: string, limit: any, windowKind: Enum_Meter_Windowkind, windowPeriod: Enum_Meter_Windowperiod | null, windowDurationMinutes: number | null, notificationThresholds: string | null, webhooks: Array<{ __typename?: 'ComponentEntitlementsWebhooks', url: string, signingClientId: string } | null> | null } | null> };
+export type MeterBySlugQuery = { __typename?: 'Query', meters: Array<{ __typename?: 'Meter', slug: string, unit: string, limit: any, windowKind: Enum_Meter_Windowkind, windowPeriod: Enum_Meter_Windowperiod | null, windowDurationMinutes: number | null, notificationThresholds: string | null, webhooks: Array<{ __typename?: 'ComponentEntitlementsWebhooks', url: string, signingClientId: string } | null> | null, authorizedClients: Array<{ __typename?: 'ComponentEntitlementsAuthorizedClients', clientId: string } | null> | null } | null> };
 
 
-export const MeterBySlugDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MeterBySlug"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"slug"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"meters"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"filters"},"value":{"kind":"ObjectValue","fields":[{"kind":"ObjectField","name":{"kind":"Name","value":"slug"},"value":{"kind":"ObjectValue","fields":[{"kind":"ObjectField","name":{"kind":"Name","value":"eq"},"value":{"kind":"Variable","name":{"kind":"Name","value":"slug"}}}]}}]}},{"kind":"Argument","name":{"kind":"Name","value":"pagination"},"value":{"kind":"ObjectValue","fields":[{"kind":"ObjectField","name":{"kind":"Name","value":"limit"},"value":{"kind":"IntValue","value":"1"}}]}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"slug"}},{"kind":"Field","name":{"kind":"Name","value":"unit"}},{"kind":"Field","name":{"kind":"Name","value":"limit"}},{"kind":"Field","name":{"kind":"Name","value":"windowKind"}},{"kind":"Field","name":{"kind":"Name","value":"windowPeriod"}},{"kind":"Field","name":{"kind":"Name","value":"windowDurationMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"notificationThresholds"}},{"kind":"Field","name":{"kind":"Name","value":"webhooks"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"url"}},{"kind":"Field","name":{"kind":"Name","value":"signingClientId"}}]}}]}}]}}]} as unknown as DocumentNode<MeterBySlugQuery, MeterBySlugQueryVariables>;
+export const MeterBySlugDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","name":{"kind":"Name","value":"MeterBySlug"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"slug"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"String"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"meters"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"filters"},"value":{"kind":"ObjectValue","fields":[{"kind":"ObjectField","name":{"kind":"Name","value":"slug"},"value":{"kind":"ObjectValue","fields":[{"kind":"ObjectField","name":{"kind":"Name","value":"eq"},"value":{"kind":"Variable","name":{"kind":"Name","value":"slug"}}}]}}]}},{"kind":"Argument","name":{"kind":"Name","value":"pagination"},"value":{"kind":"ObjectValue","fields":[{"kind":"ObjectField","name":{"kind":"Name","value":"limit"},"value":{"kind":"IntValue","value":"1"}}]}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"slug"}},{"kind":"Field","name":{"kind":"Name","value":"unit"}},{"kind":"Field","name":{"kind":"Name","value":"limit"}},{"kind":"Field","name":{"kind":"Name","value":"windowKind"}},{"kind":"Field","name":{"kind":"Name","value":"windowPeriod"}},{"kind":"Field","name":{"kind":"Name","value":"windowDurationMinutes"}},{"kind":"Field","name":{"kind":"Name","value":"notificationThresholds"}},{"kind":"Field","name":{"kind":"Name","value":"webhooks"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"url"}},{"kind":"Field","name":{"kind":"Name","value":"signingClientId"}}]}},{"kind":"Field","name":{"kind":"Name","value":"authorizedClients"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"clientId"}}]}}]}}]}}]} as unknown as DocumentNode<MeterBySlugQuery, MeterBySlugQueryVariables>;

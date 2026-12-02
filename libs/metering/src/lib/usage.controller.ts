@@ -75,7 +75,7 @@ export class UsageController {
   })
   @ApiResponse({
     status: 404,
-    description: 'The meter slug is not configured',
+    description: 'The meter slug is not configured for this client',
   })
   @ApiResponse({
     status: 500,
@@ -128,7 +128,7 @@ export class UsageController {
   })
   @ApiResponse({
     status: 404,
-    description: 'The meter slug is not configured',
+    description: 'The meter slug is not configured for this client',
   })
   @ApiResponse({
     status: 500,

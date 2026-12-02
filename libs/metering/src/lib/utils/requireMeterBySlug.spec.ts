@@ -25,7 +25,8 @@ describe('requireMeterBySlug', () => {
 
     const result = await requireMeterBySlug(
       meteringConfigurationManager,
-      'tokens'
+      'tokens',
+      'test-rp'
     );
 
     expect(meteringConfigurationManager.getMeterBySlug).toHaveBeenCalledWith(
@@ -38,7 +39,45 @@ describe('requireMeterBySlug', () => {
     meteringConfigurationManager.getMeterBySlug.mockResolvedValue(null);
 
     await expect(
-      requireMeterBySlug(meteringConfigurationManager, 'tokens')
+      requireMeterBySlug(meteringConfigurationManager, 'tokens', 'test-rp')
     ).rejects.toThrow(MeterNotConfiguredError);
+  });
+
+  it('returns the meter when it lists the client as authorized', async () => {
+    const meter = StrapiMeterFactory({
+      slug: 'tokens',
+      authorizedClients: [{ clientId: 'test-rp' }],
+    });
+    meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
+
+    const result = await requireMeterBySlug(
+      meteringConfigurationManager,
+      'tokens',
+      'test-rp'
+    );
+
+    expect(result).toBe(meter);
+  });
+
+  it('throws MeterNotConfiguredError when the meter does not list the client', async () => {
+    meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+      StrapiMeterFactory({
+        slug: 'tokens',
+        authorizedClients: [{ clientId: 'other-rp' }],
+      })
+    );
+
+    await expect(
+      requireMeterBySlug(meteringConfigurationManager, 'tokens', 'test-rp')
+    ).rejects.toThrow(MeterNotConfiguredError);
+  });
+
+  it('propagates a meter lookup failure', async () => {
+    const error = new Error('Strapi unavailable');
+    meteringConfigurationManager.getMeterBySlug.mockRejectedValue(error);
+
+    await expect(
+      requireMeterBySlug(meteringConfigurationManager, 'tokens', 'test-rp')
+    ).rejects.toBe(error);
   });
 });

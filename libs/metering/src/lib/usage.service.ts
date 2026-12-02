@@ -58,7 +58,8 @@ export class UsageService {
 
     const meter = await requireMeterBySlug(
       this.meteringConfigurationManager,
-      ingestUsageRequest.slug
+      ingestUsageRequest.slug,
+      clientId
     );
 
     await this.meteringPublisherManager.publish({
@@ -78,7 +79,8 @@ export class UsageService {
   ): Promise<UsageQueryResponse> {
     const meter = await requireMeterBySlug(
       this.meteringConfigurationManager,
-      params.slug
+      params.slug,
+      clientId
     );
 
     const [{ usage, windowStart, windowEnd }, grantedAmount] =

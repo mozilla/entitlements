@@ -26,6 +26,7 @@ import type { MeteringRedis } from './metering.types';
 import { UsageGrantsManager } from './usage-grants.manager';
 import {
   deleteUsageGrant,
+  getUsageGrant,
   getUsageGrants,
   insertUsageGrant,
 } from './usage-grants.repository';
@@ -222,6 +223,27 @@ describe('UsageGrantsManager', () => {
         .mockRejectedValue(new Error('firestore down'));
 
       await expect(manager.listGrants('user-1')).rejects.toThrow(
+        'firestore down'
+      );
+    });
+  });
+
+  describe('getGrant', () => {
+    it('returns the grant the repository finds by id', async () => {
+      const grant = UsageGrantRecordFactory({ id: 'grant-1' });
+      jest.mocked(getUsageGrant).mockResolvedValue(grant);
+
+      const result = await manager.getGrant('grant-1');
+
+      const [, idArg] = jest.mocked(getUsageGrant).mock.calls[0];
+      expect(idArg).toBe('grant-1');
+      expect(result).toBe(grant);
+    });
+
+    it('propagates a repository failure', async () => {
+      jest.mocked(getUsageGrant).mockRejectedValue(new Error('firestore down'));
+
+      await expect(manager.getGrant('grant-1')).rejects.toThrow(
         'firestore down'
       );
     });
