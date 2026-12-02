@@ -23,6 +23,7 @@ export function toStrapiMeter(meter: StrapiMeterRaw): StrapiMeter {
     limit: meter.limit,
     notificationThresholds: meter.notificationThresholds,
     webhooks: meter.webhooks,
+    authorizedClients: meter.authorizedClients,
     window: toMeteringWindow(meter),
   };
 }

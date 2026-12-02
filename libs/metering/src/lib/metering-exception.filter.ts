@@ -18,6 +18,7 @@ import { PostgresError } from '@entitlements/shared/db/postgres';
 import {
   ClickHouseError,
   ClickHouseRateLimitError,
+  ClientNotAuthorizedForMeterError,
   MeterNotConfiguredError,
   MeteringError,
   PublishError,
@@ -54,6 +55,15 @@ export class MeteringExceptionFilter implements ExceptionFilter {
       response.status(HttpStatus.NOT_FOUND).json({
         statusCode: HttpStatus.NOT_FOUND,
         error: 'Not Found',
+        message: exception.message,
+      });
+      return;
+    }
+
+    if (exception instanceof ClientNotAuthorizedForMeterError) {
+      response.status(HttpStatus.FORBIDDEN).json({
+        statusCode: HttpStatus.FORBIDDEN,
+        error: 'Forbidden',
         message: exception.message,
       });
       return;

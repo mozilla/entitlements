@@ -33,12 +33,17 @@ export interface StrapiMeterWebhook {
   signingClientId: string;
 }
 
+export interface StrapiMeterAuthorizedClient {
+  clientId: string;
+}
+
 interface StrapiMeterFields {
   slug: string;
   unit: string;
   limit: number;
   notificationThresholds: string | null;
   webhooks: StrapiMeterWebhook[];
+  authorizedClients: StrapiMeterAuthorizedClient[];
 }
 
 export interface StrapiMeterRaw extends StrapiMeterFields {

@@ -28,6 +28,7 @@ import { UsageGrantsLoadError } from './metering.error';
 import type { MeteringRedis } from './metering.types';
 import {
   deleteUsageGrant,
+  getUsageGrant,
   getUsageGrants,
   insertUsageGrant,
   type NewUsageGrant,
@@ -118,6 +119,10 @@ export class UsageGrantsManager {
     return slug === undefined
       ? grants
       : grants.filter((grant) => grant.slug === slug);
+  }
+
+  async getGrant(id: string): Promise<UsageGrantRecord> {
+    return getUsageGrant(this.collectionRef, id);
   }
 
   async deleteGrant(id: string): Promise<void> {
