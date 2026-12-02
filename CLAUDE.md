@@ -83,7 +83,7 @@ fix(deps): add @opentelemetry/semantic-conventions as a runtime dep
 
 **Pull requests:** the title follows the commit subject format. The body follows `.github/PULL_REQUEST_TEMPLATE.md`, with one or two bullets per section.
 
-**Releases:** we use semantic release - every merge to `main` tags a release from the commit types. `feat` bumps minor, `!` or `BREAKING CHANGE` bumps major, and every other type bumps patch. Patch an older release from an `N.N.x` branch cut from its latest tag. The only thing that qualifies for a breaking change are things that change RP-facing APIs in a breaking manner that is not backwards compatible. Things that do not require action on a relying party's part should not be considered for a major release version.
+**Releases:** we use semantic release - every merge to `main` tags a release from the commit types. `feat` bumps minor, `!` or `BREAKING CHANGE` bumps major, and every other type bumps patch. Patch an older release from an `N.N.x` branch cut from its latest tag. The only thing that qualifies for a breaking change are things that change RP-facing APIs in a breaking manner that is not backwards compatible. Things that do not require action on a relying party's part should not be considered for a major release version. Avoid breaking changes where possible, and maintain backwards compatibility. If there's an alernative to creating a breaking change, or to make the change backwards-compatible, consider it.
 
 ## Testing Guidelines
 

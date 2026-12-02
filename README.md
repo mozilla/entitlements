@@ -108,4 +108,6 @@ feat(metering)!: rename the usage response count field to total
 BREAKING CHANGE: GET /v1/metering/usage/:subject/:slug returns total instead of count
 ```
 
+Avoid breaking changes where possible, and maintain backwards compatibility. If there's an alernative to creating a breaking change, or to make the change backwards-compatible, consider it.
+
 To patch an older release, cut an `N.N.x` branch from its latest tag and merge the fix there.
