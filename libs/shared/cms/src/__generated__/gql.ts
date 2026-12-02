@@ -14,10 +14,10 @@ import { TypedDocumentNode as DocumentNode } from '@graphql-typed-document-node/
  * Learn more about it here: https://the-guild.dev/graphql/codegen/plugins/presets/preset-client#reducing-bundle-size
  */
 type Documents = {
-    "\n  query MeterBySlug($slug: String!) {\n    meters(filters: { slug: { eq: $slug } }, pagination: { limit: 1 }) {\n      slug\n      unit\n      limit\n      windowKind\n      windowPeriod\n      windowDurationMinutes\n      notificationThresholds\n      webhooks {\n        url\n        signingClientId\n      }\n    }\n  }\n": typeof types.MeterBySlugDocument,
+    "\n  query MeterBySlug($slug: String!) {\n    meters(filters: { slug: { eq: $slug } }, pagination: { limit: 1 }) {\n      slug\n      unit\n      limit\n      windowKind\n      windowPeriod\n      windowDurationMinutes\n      notificationThresholds\n      webhooks {\n        url\n        signingClientId\n      }\n      authorizedClients {\n        clientId\n      }\n    }\n  }\n": typeof types.MeterBySlugDocument,
 };
 const documents: Documents = {
-    "\n  query MeterBySlug($slug: String!) {\n    meters(filters: { slug: { eq: $slug } }, pagination: { limit: 1 }) {\n      slug\n      unit\n      limit\n      windowKind\n      windowPeriod\n      windowDurationMinutes\n      notificationThresholds\n      webhooks {\n        url\n        signingClientId\n      }\n    }\n  }\n": types.MeterBySlugDocument,
+    "\n  query MeterBySlug($slug: String!) {\n    meters(filters: { slug: { eq: $slug } }, pagination: { limit: 1 }) {\n      slug\n      unit\n      limit\n      windowKind\n      windowPeriod\n      windowDurationMinutes\n      notificationThresholds\n      webhooks {\n        url\n        signingClientId\n      }\n      authorizedClients {\n        clientId\n      }\n    }\n  }\n": types.MeterBySlugDocument,
 };
 
 /**
@@ -37,7 +37,7 @@ export function graphql(source: string): unknown;
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
-export function graphql(source: "\n  query MeterBySlug($slug: String!) {\n    meters(filters: { slug: { eq: $slug } }, pagination: { limit: 1 }) {\n      slug\n      unit\n      limit\n      windowKind\n      windowPeriod\n      windowDurationMinutes\n      notificationThresholds\n      webhooks {\n        url\n        signingClientId\n      }\n    }\n  }\n"): (typeof documents)["\n  query MeterBySlug($slug: String!) {\n    meters(filters: { slug: { eq: $slug } }, pagination: { limit: 1 }) {\n      slug\n      unit\n      limit\n      windowKind\n      windowPeriod\n      windowDurationMinutes\n      notificationThresholds\n      webhooks {\n        url\n        signingClientId\n      }\n    }\n  }\n"];
+export function graphql(source: "\n  query MeterBySlug($slug: String!) {\n    meters(filters: { slug: { eq: $slug } }, pagination: { limit: 1 }) {\n      slug\n      unit\n      limit\n      windowKind\n      windowPeriod\n      windowDurationMinutes\n      notificationThresholds\n      webhooks {\n        url\n        signingClientId\n      }\n      authorizedClients {\n        clientId\n      }\n    }\n  }\n"): (typeof documents)["\n  query MeterBySlug($slug: String!) {\n    meters(filters: { slug: { eq: $slug } }, pagination: { limit: 1 }) {\n      slug\n      unit\n      limit\n      windowKind\n      windowPeriod\n      windowDurationMinutes\n      notificationThresholds\n      webhooks {\n        url\n        signingClientId\n      }\n      authorizedClients {\n        clientId\n      }\n    }\n  }\n"];
 
 export function graphql(source: string) {
   return (documents as any)[source] ?? {};
