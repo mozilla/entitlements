@@ -17,7 +17,7 @@ Shared code lives in `libs/`. The domain logic is in `libs/metering`.
 
 ## Prerequisites
 
-- Node.js 24.15 or newer, matching `.nvmrc`
+- Node.js 26.13 or newer, matching `.nvmrc`
 - pnpm 12, via corepack 0.36 or newer. Older corepack releases cannot run pnpm 12.
 - Docker with Compose v2
 
