@@ -87,3 +87,25 @@ docker run entitlements node dist/apps/metering-sweep/main.js
 docker run entitlements node dist/apps/metering-metrics/main.js
 docker run entitlements node libs/metering/migrations/clickhouse/migrate.mjs
 ```
+
+## Commits and releases
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): lowercase imperative summary`, for example `fix(metering): log pub/sub publish failures`. PR titles use the same format, and CI checks them.
+
+Every merge to `main` creates a release. [semantic-release](https://semantic-release.gitbook.io) picks the version from the commit types since the last tag, tags it, publishes GitHub release notes, and pushes the production image.
+
+| Commit                                             | Release |
+| -------------------------------------------------- | ------- |
+| `feat`                                             | minor   |
+| `!` after the type, or a `BREAKING CHANGE:` footer | major   |
+| any other type                                     | patch   |
+
+Mark a commit as breaking only when it changes an API that relying parties use in a way that is not backwards compatible, so they must change their code. Internal changes, and changes that need no action from relying parties, are not breaking. For example:
+
+```
+feat(metering)!: rename the usage response count field to total
+
+BREAKING CHANGE: GET /v1/metering/usage/:subject/:slug returns total instead of count
+```
+
+To patch an older release, cut an `N.N.x` branch from its latest tag and merge the fix there.
