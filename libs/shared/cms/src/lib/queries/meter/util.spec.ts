@@ -137,6 +137,7 @@ describe('toStrapiMeter', () => {
       meter.notificationThresholds
     );
     expect(normalized.webhooks).toEqual(meter.webhooks);
+    expect(normalized.authorizedClients).toEqual(meter.authorizedClients);
   });
 
   it('does not mutate the raw meter', () => {
@@ -156,6 +157,7 @@ describe('MeterBySlugResultUtil', () => {
       limit: meter.limit,
       notificationThresholds: meter.notificationThresholds,
       webhooks: meter.webhooks,
+      authorizedClients: meter.authorizedClients,
       window: { kind: 'calendar', period: 'monthly' },
     });
   });

@@ -82,7 +82,7 @@ export class UsageGrantsController {
   })
   @ApiResponse({
     status: 404,
-    description: 'The meter slug is not configured',
+    description: 'The meter slug is not configured for this client',
   })
   @ApiResponse({
     status: 500,
@@ -106,8 +106,8 @@ export class UsageGrantsController {
     description:
       'Returns all usage grants for a subject, optionally filtered by meter slug. ' +
       'Each grant includes an active flag reflecting whether it currently applies. ' +
-      'Requires a valid metering service credential. Metering clients are mutually ' +
-      'trusted: any authenticated client may read grants created by any other client.',
+      'Requires a valid metering service credential. Only grants on meters that ' +
+      'authorize the client are returned.',
   })
   @ApiParam({
     name: 'subject',
@@ -148,6 +148,7 @@ export class UsageGrantsController {
       slug,
     });
     const grants = await this.usageGrantsService.listGrants(
+      authenticatedMeteringClient.clientId,
       params.subject,
       params.slug
     );
@@ -160,8 +161,8 @@ export class UsageGrantsController {
     summary: 'Delete a usage grant',
     description:
       'Deletes a single usage grant by its identifier. ' +
-      'Requires a valid metering service credential. Metering clients are mutually ' +
-      'trusted: any authenticated client may delete a grant created by any other client.',
+      'Requires a valid metering service credential. The grant must be on a meter ' +
+      'that authorizes the client.',
   })
   @ApiParam({
     name: 'grantId',
@@ -176,7 +177,10 @@ export class UsageGrantsController {
     status: 401,
     description: 'Missing, malformed, or unrecognized bearer token',
   })
-  @ApiResponse({ status: 404, description: 'No grant exists with that id' })
+  @ApiResponse({
+    status: 404,
+    description: 'No grant the client can access exists with that id',
+  })
   @ApiResponse({
     status: 500,
     description: 'Unexpected error',
@@ -187,6 +191,9 @@ export class UsageGrantsController {
     authenticatedMeteringClient: AuthenticatedMeteringClient
   ): Promise<void> {
     const params = parseRequest(deleteUsageGrantParamsSchema, { grantId });
-    await this.usageGrantsService.deleteGrant(params.grantId);
+    await this.usageGrantsService.deleteGrant(
+      authenticatedMeteringClient.clientId,
+      params.grantId
+    );
   }
 }

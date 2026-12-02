@@ -165,6 +165,17 @@ describe('UsageService', () => {
       expect(meteringPublisherManager.publish).not.toHaveBeenCalled();
     });
 
+    it('rejects a client the meter does not authorize with MeterNotConfiguredError and publishes nothing', async () => {
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+        StrapiMeterFactory({ authorizedClients: [{ clientId: 'relay' }] })
+      );
+
+      await expect(
+        usageService.ingestUsage(CLIENT_ID, IngestUsageRequestFactory(), NOW)
+      ).rejects.toThrow(MeterNotConfiguredError);
+      expect(meteringPublisherManager.publish).not.toHaveBeenCalled();
+    });
+
     it('rejects a far-future timestamp that ClickHouse would silently saturate', async () => {
       const meter = StrapiMeterFactory();
       meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
@@ -511,6 +522,16 @@ describe('UsageService', () => {
 
     it('rejects unknown slugs with MeterNotConfiguredError', async () => {
       meteringConfigurationManager.getMeterBySlug.mockResolvedValue(null);
+
+      await expect(
+        usageService.queryUsage(CLIENT_ID, UsageQueryParamsFactory(), NOW)
+      ).rejects.toThrow(MeterNotConfiguredError);
+    });
+
+    it('rejects a client the meter does not authorize with MeterNotConfiguredError', async () => {
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+        StrapiMeterFactory({ authorizedClients: [{ clientId: 'relay' }] })
+      );
 
       await expect(
         usageService.queryUsage(CLIENT_ID, UsageQueryParamsFactory(), NOW)

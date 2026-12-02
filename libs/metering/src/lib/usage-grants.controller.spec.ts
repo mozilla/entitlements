@@ -129,6 +129,7 @@ describe('UsageGrantsController', () => {
       const result = await controller.list('user-1', 'tokens', client);
 
       expect(usageGrantsService.listGrants).toHaveBeenCalledWith(
+        client.clientId,
         'user-1',
         'tokens'
       );
@@ -142,6 +143,7 @@ describe('UsageGrantsController', () => {
       await controller.list('user-1', undefined, client);
 
       expect(usageGrantsService.listGrants).toHaveBeenCalledWith(
+        client.clientId,
         'user-1',
         undefined
       );
@@ -164,7 +166,10 @@ describe('UsageGrantsController', () => {
 
       await controller.delete('grant-1', client);
 
-      expect(usageGrantsService.deleteGrant).toHaveBeenCalledWith('grant-1');
+      expect(usageGrantsService.deleteGrant).toHaveBeenCalledWith(
+        client.clientId,
+        'grant-1'
+      );
     });
 
     it('propagates a not-found error thrown by the service', async () => {

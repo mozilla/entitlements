@@ -8,16 +8,18 @@ import {
 } from '@entitlements/shared/cms';
 
 import { MeterNotConfiguredError } from '../metering.error';
+import { isClientAuthorizedForMeter } from './isClientAuthorizedForMeter';
 
 export async function requireMeterBySlug(
   meteringConfigurationManager: Pick<
     MeteringConfigurationManager,
     'getMeterBySlug'
   >,
-  slug: string
+  slug: string,
+  clientId: string
 ): Promise<StrapiMeter> {
   const meter = await meteringConfigurationManager.getMeterBySlug(slug);
-  if (!meter) {
+  if (!meter || !isClientAuthorizedForMeter(meter, clientId)) {
     throw new MeterNotConfiguredError(slug);
   }
   return meter;

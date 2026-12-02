@@ -9,7 +9,10 @@ import {
   type StrapiMeter,
 } from '@entitlements/shared/cms';
 
-import { UsageGrantLifetimeNotSupportedError } from './metering.error';
+import {
+  UsageGrantLifetimeNotSupportedError,
+  UsageGrantNotFoundError,
+} from './metering.error';
 import { UsageGrantsManager } from './usage-grants.manager';
 import type { UsageGrantRecord } from './usage-grants.repository';
 import {
@@ -17,6 +20,7 @@ import {
   type UsageGrant,
   type UsageGrantLifetime,
 } from './usage-grants.schema';
+import { isClientAuthorizedForMeter } from './utils/isClientAuthorizedForMeter';
 import { isUsageGrantActive } from './utils/isUsageGrantActive';
 import { requireMeterBySlug } from './utils/requireMeterBySlug';
 import { resolveWindow } from './utils/resolveWindow';
@@ -41,7 +45,8 @@ export class UsageGrantsService {
     const { request, grantedBy } = params;
     const meter = await requireMeterBySlug(
       this.meteringConfigurationManager,
-      request.slug
+      request.slug,
+      grantedBy
     );
     const expiresAt = this.resolveExpiry(request.lifetime, meter, now);
 
@@ -58,16 +63,38 @@ export class UsageGrantsService {
   }
 
   async listGrants(
+    clientId: string,
     subject: string,
     slug?: string,
     now: Date = new Date()
   ): Promise<UsageGrant[]> {
     const records = await this.usageGrantsManager.listGrants(subject, slug);
-    return records.map((record) => this.toUsageGrant(record, now));
+    const slugs = [...new Set(records.map((record) => record.slug))];
+    const authorized = await Promise.all(
+      slugs.map((recordSlug) => this.isSlugAuthorized(clientId, recordSlug))
+    );
+    const authorizedSlugs = new Set(
+      slugs.filter((_, index) => authorized[index])
+    );
+    return records
+      .filter((record) => authorizedSlugs.has(record.slug))
+      .map((record) => this.toUsageGrant(record, now));
   }
 
-  async deleteGrant(id: string): Promise<void> {
+  async deleteGrant(clientId: string, id: string): Promise<void> {
+    const record = await this.usageGrantsManager.getGrant(id);
+    if (!(await this.isSlugAuthorized(clientId, record.slug))) {
+      throw new UsageGrantNotFoundError(id);
+    }
     await this.usageGrantsManager.deleteGrant(id);
+  }
+
+  private async isSlugAuthorized(
+    clientId: string,
+    slug: string
+  ): Promise<boolean> {
+    const meter = await this.meteringConfigurationManager.getMeterBySlug(slug);
+    return meter !== null && isClientAuthorizedForMeter(meter, clientId);
   }
 
   private resolveExpiry(
