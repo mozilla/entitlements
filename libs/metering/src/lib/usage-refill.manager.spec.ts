@@ -14,9 +14,8 @@ import {
   MeteringUsageCountersConfig,
   MockMeteringUsageCountersConfig,
 } from './metering-usage-counters.config';
-import { UsageCountersError } from './metering.error';
-import { UsageCountersManager } from './usage-counters.manager';
-import { UsageRefillManager } from './usage-refill.manager';
+import { ClickHouseError } from './metering.error';
+import { UsageRefillManager, type RefillBatch } from './usage-refill.manager';
 import { UsageRefillRepository } from './usage-refill.repository';
 import {
   dayCountersExpireAt,
@@ -42,6 +41,14 @@ async function* rows<T>(items: T[]): AsyncGenerator<T> {
   }
 }
 
+async function collect<T>(batches: AsyncIterable<T>): Promise<T[]> {
+  const collected: T[] = [];
+  for await (const batch of batches) {
+    collected.push(batch);
+  }
+  return collected;
+}
+
 describe('UsageRefillManager', () => {
   let manager: UsageRefillManager;
   let repository: jest.Mocked<
@@ -53,12 +60,6 @@ describe('UsageRefillManager', () => {
       | 'streamIngestedEvents'
     >
   >;
-  let countersManager: jest.Mocked<
-    Pick<
-      UsageCountersManager,
-      'writeCounterTotals' | 'writeSessions' | 'writeDedupeKeys'
-    >
-  >;
 
   beforeEach(async () => {
     repository = {
@@ -67,17 +68,11 @@ describe('UsageRefillManager', () => {
       streamOpenSessions: jest.fn().mockImplementation(() => rows([])),
       streamIngestedEvents: jest.fn().mockImplementation(() => rows([])),
     };
-    countersManager = {
-      writeCounterTotals: jest.fn().mockResolvedValue(undefined),
-      writeSessions: jest.fn().mockResolvedValue(undefined),
-      writeDedupeKeys: jest.fn().mockResolvedValue(undefined),
-    };
 
     const moduleRef = await Test.createTestingModule({
       providers: [
         UsageRefillManager,
         { provide: UsageRefillRepository, useValue: repository },
-        { provide: UsageCountersManager, useValue: countersManager },
         { provide: MeteringRedisConfig, useValue: MockMeteringRedisConfig },
         {
           provide: MeteringUsageCountersConfig,
@@ -89,11 +84,11 @@ describe('UsageRefillManager', () => {
     manager = moduleRef.get(UsageRefillManager);
   });
 
-  describe('refillMeter for a calendar meter', () => {
+  describe('meterBatches for a calendar meter', () => {
     const meter = { clientId: 'vpn', slug: 'chat', window: MONTHLY };
 
     it('reads day totals from the window start to just past now', async () => {
-      await manager.refillMeter(meter, null, NOW);
+      await collect(manager.meterBatches(meter, null, NOW));
 
       expect(repository.streamDayTotals).toHaveBeenCalledWith({
         clientId: 'vpn',
@@ -105,37 +100,62 @@ describe('UsageRefillManager', () => {
       expect(repository.streamHourTotals).not.toHaveBeenCalled();
     });
 
-    it('sets each day total on its month hash', async () => {
+    it('yields each day total for its month hash, with the hash expiry', async () => {
       repository.streamDayTotals.mockReturnValue(
         rows([{ subject: 'user-1', day: '2026-11-05', usage: 12 }])
       );
 
-      await expect(manager.refillMeter(meter, null, NOW)).resolves.toEqual({
-        counters: 1,
-        sessions: 0,
-        dedupeKeys: 0,
-      });
-      expect(countersManager.writeCounterTotals).toHaveBeenCalledWith(
-        [
-          {
-            key: 'usage-days:["vpn","chat","user-1","2026-11"]',
-            field: 'd5',
-            amount: 12,
-          },
-        ],
-        [
-          {
-            key: 'usage-days:["vpn","chat","user-1","2026-11"]',
-            expireAtSeconds: dayCountersExpireAt(
-              new Date('2026-11-05T00:00:00.000Z'),
-              MONTHLY
-            ),
-          },
-        ]
+      await expect(
+        collect(manager.meterBatches(meter, null, NOW))
+      ).resolves.toEqual([
+        {
+          kind: 'counters',
+          totals: [
+            {
+              key: 'usage-days:["vpn","chat","user-1","2026-11"]',
+              field: 'd5',
+              amount: 12,
+            },
+          ],
+          expiries: [
+            {
+              key: 'usage-days:["vpn","chat","user-1","2026-11"]',
+              expireAtSeconds: dayCountersExpireAt(
+                new Date('2026-11-05T00:00:00.000Z'),
+                MONTHLY
+              ),
+            },
+          ],
+        },
+      ]);
+    });
+
+    it('yields one expiry per hash when a batch has several days of the same month', async () => {
+      repository.streamDayTotals.mockReturnValue(
+        rows([
+          { subject: 'user-1', day: '2026-11-01', usage: 1 },
+          { subject: 'user-1', day: '2026-11-02', usage: 2 },
+        ])
+      );
+
+      const [batch] = await collect(manager.meterBatches(meter, null, NOW));
+
+      expect(batch).toEqual(
+        expect.objectContaining({
+          expiries: [
+            {
+              key: 'usage-days:["vpn","chat","user-1","2026-11"]',
+              expireAtSeconds: dayCountersExpireAt(
+                new Date('2026-11-02T00:00:00.000Z'),
+                MONTHLY
+              ),
+            },
+          ],
+        })
       );
     });
 
-    it('writes in batches of the configured size', async () => {
+    it('yields batches of the configured size', async () => {
       repository.streamDayTotals.mockReturnValue(
         rows([
           { subject: 'user-1', day: '2026-11-01', usage: 1 },
@@ -144,44 +164,48 @@ describe('UsageRefillManager', () => {
         ])
       );
 
-      await manager.refillMeter(meter, null, NOW);
+      const batches = await collect(manager.meterBatches(meter, null, NOW));
 
       expect(
-        countersManager.writeCounterTotals.mock.calls.map(
-          ([totals]) => totals.length
+        batches.map((batch: RefillBatch) =>
+          batch.kind === 'counters' ? batch.totals.length : 0
         )
       ).toEqual([2, 1]);
+    });
+
+    it('yields nothing when the meter has no usage', async () => {
+      await expect(
+        collect(manager.meterBatches(meter, null, NOW))
+      ).resolves.toEqual([]);
     });
 
     it('passes the repair point through to the repository', async () => {
       const since = new Date('2026-11-05T13:20:00.000Z');
 
-      await manager.refillMeter(meter, since, NOW);
+      await collect(manager.meterBatches(meter, since, NOW));
 
       expect(repository.streamDayTotals).toHaveBeenCalledWith(
         expect.objectContaining({ touchedSince: since })
       );
     });
 
-    it('propagates a write failure', async () => {
-      repository.streamDayTotals.mockReturnValue(
-        rows([{ subject: 'user-1', day: '2026-11-05', usage: 12 }])
-      );
-      countersManager.writeCounterTotals.mockRejectedValue(
-        new UsageCountersError('writeCounterTotals', new Error('OOM'))
-      );
+    it('propagates a repository failure', async () => {
+      repository.streamDayTotals.mockImplementation(async function* () {
+        yield* [];
+        throw new ClickHouseError('stream', new Error('timeout'));
+      });
 
-      await expect(manager.refillMeter(meter, null, NOW)).rejects.toThrow(
-        UsageCountersError
-      );
+      await expect(
+        collect(manager.meterBatches(meter, null, NOW))
+      ).rejects.toThrow(ClickHouseError);
     });
   });
 
-  describe('refillMeter for a sliding meter', () => {
+  describe('meterBatches for a sliding meter', () => {
     const meter = { clientId: 'vpn', slug: 'chat', window: SLIDING };
 
     it('reads from the start of the day the window starts in', async () => {
-      await manager.refillMeter(meter, null, NOW);
+      await collect(manager.meterBatches(meter, null, NOW));
 
       expect(repository.streamHourTotals).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -190,7 +214,7 @@ describe('UsageRefillManager', () => {
       );
     });
 
-    it('sets both day totals and hour totals', async () => {
+    it('yields both day totals and hour totals', async () => {
       repository.streamDayTotals.mockReturnValue(
         rows([{ subject: 'user-1', day: '2026-11-05', usage: 12 }])
       );
@@ -198,31 +222,45 @@ describe('UsageRefillManager', () => {
         rows([{ subject: 'user-1', hour: '2026-11-05T13:00:00Z', usage: 4 }])
       );
 
-      const counts = await manager.refillMeter(meter, null, NOW);
+      const batches = await collect(manager.meterBatches(meter, null, NOW));
 
-      expect(counts.counters).toBe(2);
-      const written = countersManager.writeCounterTotals.mock.calls.flatMap(
-        ([totals]) => totals
-      );
-      expect(written).toContainEqual({
-        key: 'usage-hours:["vpn","chat","user-1","2026-11-05"]',
-        field: 'h13',
-        amount: 4,
-      });
-      const expiries = countersManager.writeCounterTotals.mock.calls.flatMap(
-        ([, keyExpiries]) => keyExpiries
-      );
-      expect(expiries).toContainEqual({
-        key: 'usage-hours:["vpn","chat","user-1","2026-11-05"]',
-        expireAtSeconds: hourCountersExpireAt(
-          new Date('2026-11-05T13:00:00.000Z'),
-          SLIDING_DURATION_MS
-        ),
-      });
+      expect(batches).toEqual([
+        {
+          kind: 'counters',
+          totals: [
+            {
+              key: 'usage-days:["vpn","chat","user-1","2026-11"]',
+              field: 'd5',
+              amount: 12,
+            },
+            {
+              key: 'usage-hours:["vpn","chat","user-1","2026-11-05"]',
+              field: 'h13',
+              amount: 4,
+            },
+          ],
+          expiries: [
+            {
+              key: 'usage-days:["vpn","chat","user-1","2026-11"]',
+              expireAtSeconds: dayCountersExpireAt(
+                new Date('2026-11-05T00:00:00.000Z'),
+                SLIDING
+              ),
+            },
+            {
+              key: 'usage-hours:["vpn","chat","user-1","2026-11-05"]',
+              expireAtSeconds: hourCountersExpireAt(
+                new Date('2026-11-05T13:00:00.000Z'),
+                SLIDING_DURATION_MS
+              ),
+            },
+          ],
+        },
+      ]);
     });
   });
 
-  describe('refillMeter for a session meter', () => {
+  describe('meterBatches for a session meter', () => {
     const meter = {
       clientId: 'vpn',
       slug: 'chat',
@@ -230,7 +268,7 @@ describe('UsageRefillManager', () => {
     };
 
     it('reads sessions that are still open at now', async () => {
-      await manager.refillMeter(meter, null, NOW);
+      await collect(manager.meterBatches(meter, null, NOW));
 
       expect(repository.streamOpenSessions).toHaveBeenCalledWith({
         clientId: 'vpn',
@@ -242,7 +280,7 @@ describe('UsageRefillManager', () => {
       expect(repository.streamDayTotals).not.toHaveBeenCalled();
     });
 
-    it('sets each open session with an expiry one hour after it ends', async () => {
+    it('yields each open session with an expiry one hour after it ends', async () => {
       repository.streamOpenSessions.mockReturnValue(
         rows([
           {
@@ -253,26 +291,28 @@ describe('UsageRefillManager', () => {
         ])
       );
 
-      await expect(manager.refillMeter(meter, null, NOW)).resolves.toEqual({
-        counters: 0,
-        sessions: 1,
-        dedupeKeys: 0,
-      });
-      expect(countersManager.writeSessions).toHaveBeenCalledWith([
+      await expect(
+        collect(manager.meterBatches(meter, null, NOW))
+      ).resolves.toEqual([
         {
-          clientId: 'vpn',
-          slug: 'chat',
-          subject: 'user-1',
-          sessionStart: new Date('2026-11-05T12:00:00.000Z'),
-          usage: 9,
-          expireAtSeconds: Date.parse('2026-11-05T18:00:00.000Z') / 1000,
+          kind: 'sessions',
+          sessions: [
+            {
+              clientId: 'vpn',
+              slug: 'chat',
+              subject: 'user-1',
+              sessionStart: new Date('2026-11-05T12:00:00.000Z'),
+              usage: 9,
+              expireAtSeconds: Date.parse('2026-11-05T18:00:00.000Z') / 1000,
+            },
+          ],
         },
       ]);
     });
   });
 
-  describe('refillDedupeKeys', () => {
-    it('stores each ingested event as a duplicate for the rest of its dedupe TTL', async () => {
+  describe('dedupeKeyBatches', () => {
+    it('yields each ingested event as a duplicate for the rest of its dedupe TTL', async () => {
       repository.streamIngestedEvents.mockReturnValue(
         rows([
           {
@@ -284,13 +324,16 @@ describe('UsageRefillManager', () => {
       );
 
       await expect(
-        manager.refillDedupeKeys(new Date('2026-11-04T12:37:00.000Z'), NOW)
-      ).resolves.toBe(1);
-      expect(countersManager.writeDedupeKeys).toHaveBeenCalledWith([
-        {
-          key: 'd:DmTi7xC5Qi8',
-          ttlSeconds: MockMeteringRedisConfig.dedupeTtlSeconds - 60,
-        },
+        collect(
+          manager.dedupeKeyBatches(new Date('2026-11-04T12:37:00.000Z'), NOW)
+        )
+      ).resolves.toEqual([
+        [
+          {
+            key: 'd:DmTi7xC5Qi8',
+            ttlSeconds: MockMeteringRedisConfig.dedupeTtlSeconds - 60,
+          },
+        ],
       ]);
     });
 
@@ -308,8 +351,10 @@ describe('UsageRefillManager', () => {
       );
 
       await expect(
-        manager.refillDedupeKeys(new Date('2026-11-04T12:37:00.000Z'), NOW)
-      ).resolves.toBe(0);
+        collect(
+          manager.dedupeKeyBatches(new Date('2026-11-04T12:37:00.000Z'), NOW)
+        )
+      ).resolves.toEqual([]);
     });
   });
 });

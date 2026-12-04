@@ -9,12 +9,13 @@ import type { MeteringWindow } from '@entitlements/shared/cms';
 import { MeteringRedisConfig } from './metering-redis.config';
 import { MeteringUsageCountersConfig } from './metering-usage-counters.config';
 import { MAX_TIMESTAMP_FUTURE_MS } from './metering.constants';
-import type { CounterIncrement, MeterKey } from './metering.types';
-import {
-  UsageCountersManager,
-  type DedupeKeyState,
-  type SessionState,
-} from './usage-counters.manager';
+import type {
+  CounterExpiry,
+  CounterIncrement,
+  DedupeKeyState,
+  MeterKey,
+  SessionState,
+} from './metering.types';
 import { UsageRefillRepository } from './usage-refill.repository';
 import {
   dayCountersExpireAt,
@@ -35,70 +36,57 @@ export interface RefillMeter extends MeterKey {
   window: MeteringWindow;
 }
 
-export interface RefillCounts {
-  counters: number;
-  sessions: number;
-  dedupeKeys: number;
-}
+export type RefillBatch =
+  | { kind: 'counters'; totals: CounterIncrement[]; expiries: CounterExpiry[] }
+  | { kind: 'sessions'; sessions: SessionState[] };
 
 interface CounterTotal extends CounterIncrement {
   expireAtSeconds: number;
-}
-
-class WriteBatch<T> {
-  private items: T[] = [];
-  public written = 0;
-
-  constructor(
-    private readonly write: (items: T[]) => Promise<void>,
-    private readonly batchSize: number
-  ) {}
-
-  async add(item: T): Promise<void> {
-    this.items.push(item);
-    if (this.items.length >= this.batchSize) {
-      await this.flush();
-    }
-  }
-
-  async flush(): Promise<void> {
-    if (this.items.length === 0) {
-      return;
-    }
-    await this.write(this.items);
-    this.written += this.items.length;
-    this.items = [];
-  }
 }
 
 @Injectable()
 export class UsageRefillManager {
   constructor(
     private readonly usageRefillRepository: UsageRefillRepository,
-    private readonly usageCountersManager: UsageCountersManager,
     private readonly meteringRedisConfig: MeteringRedisConfig,
     private readonly usageCountersConfig: MeteringUsageCountersConfig
   ) {}
 
-  async refillMeter(
+  async *meterBatches(
     meter: RefillMeter,
     touchedSince: Date | null,
     now: Date
-  ): Promise<RefillCounts> {
+  ): AsyncGenerator<RefillBatch> {
     const { window } = meter;
     if (window.kind === 'session') {
-      return {
-        counters: 0,
-        sessions: await this.refillSessions(
-          meter,
-          window.durationMs,
-          touchedSince,
-          now
-        ),
-        dedupeKeys: 0,
-      };
+      for await (const sessions of this.inBatches(
+        this.sessionStates(meter, window.durationMs, touchedSince, now)
+      )) {
+        yield { kind: 'sessions', sessions };
+      }
+      return;
     }
 
+    for await (const totals of this.inBatches(
+      this.counterTotals(meter, window, touchedSince, now)
+    )) {
+      yield { kind: 'counters', ...this.toCounterWrites(totals) };
+    }
+  }
+
+  async *dedupeKeyBatches(
+    ingestedSince: Date,
+    now: Date
+  ): AsyncGenerator<DedupeKeyState[]> {
+    yield* this.inBatches(this.dedupeKeyStates(ingestedSince, now));
+  }
+
+  private async *counterTotals(
+    meter: MeterKey,
+    window: Exclude<MeteringWindow, { kind: 'session' }>,
+    touchedSince: Date | null,
+    now: Date
+  ): AsyncGenerator<CounterTotal> {
     const { windowStart } = resolveWindow(window, now);
     const range = {
       clientId: meter.clientId,
@@ -107,18 +95,15 @@ export class UsageRefillManager {
       to: new Date(now.getTime() + MAX_TIMESTAMP_FUTURE_MS),
       touchedSince,
     };
-    const batch = this.batch((totals: CounterTotal[]) =>
-      this.writeCounterTotals(totals)
-    );
 
     for await (const row of this.usageRefillRepository.streamDayTotals(range)) {
       const day = new Date(`${row.day}T00:00:00.000Z`);
-      await batch.add({
+      yield {
         key: dayCountersKey({ ...meter, subject: row.subject }, monthOf(day)),
         field: dayField(day),
         amount: row.usage,
         expireAtSeconds: dayCountersExpireAt(day, window),
-      });
+      };
     }
 
     if (window.kind === 'sliding') {
@@ -126,25 +111,46 @@ export class UsageRefillManager {
         range
       )) {
         const hour = new Date(row.hour);
-        await batch.add({
+        yield {
           key: hourCountersKey({ ...meter, subject: row.subject }, dayOf(hour)),
           field: hourField(hour),
           amount: row.usage,
           expireAtSeconds: hourCountersExpireAt(hour, window.durationMs),
-        });
+        };
       }
     }
-
-    await batch.flush();
-    return { counters: batch.written, sessions: 0, dedupeKeys: 0 };
   }
 
-  async refillDedupeKeys(ingestedSince: Date, now: Date): Promise<number> {
-    const ttlSeconds = this.meteringRedisConfig.dedupeTtlSeconds;
-    const batch = this.batch((keys: DedupeKeyState[]) =>
-      this.usageCountersManager.writeDedupeKeys(keys)
-    );
+  private async *sessionStates(
+    meter: MeterKey,
+    durationMs: number,
+    touchedSince: Date | null,
+    now: Date
+  ): AsyncGenerator<SessionState> {
+    for await (const row of this.usageRefillRepository.streamOpenSessions({
+      clientId: meter.clientId,
+      slug: meter.slug,
+      expiredBefore: new Date(now.getTime() - durationMs),
+      to: new Date(now.getTime() + MAX_TIMESTAMP_FUTURE_MS),
+      touchedSince,
+    })) {
+      const sessionStart = new Date(row.started_at_iso);
+      yield {
+        clientId: meter.clientId,
+        slug: meter.slug,
+        subject: row.subject,
+        sessionStart,
+        usage: row.usage,
+        expireAtSeconds: sessionExpireAt(sessionStart, durationMs),
+      };
+    }
+  }
 
+  private async *dedupeKeyStates(
+    ingestedSince: Date,
+    now: Date
+  ): AsyncGenerator<DedupeKeyState> {
+    const ttlSeconds = this.meteringRedisConfig.dedupeTtlSeconds;
     for await (const row of this.usageRefillRepository.streamIngestedEvents(
       ingestedSince
     )) {
@@ -155,57 +161,37 @@ export class UsageRefillManager {
       if (remainingSeconds <= 0) {
         continue;
       }
-      await batch.add({
+      yield {
         key: dedupeKey(row.client_id, row.event_id_hash),
         ttlSeconds: remainingSeconds,
-      });
+      };
     }
-    await batch.flush();
-    return batch.written;
   }
 
-  private async refillSessions(
-    meter: MeterKey,
-    durationMs: number,
-    touchedSince: Date | null,
-    now: Date
-  ): Promise<number> {
-    const batch = this.batch((sessions: SessionState[]) =>
-      this.usageCountersManager.writeSessions(sessions)
-    );
-
-    for await (const row of this.usageRefillRepository.streamOpenSessions({
-      clientId: meter.clientId,
-      slug: meter.slug,
-      expiredBefore: new Date(now.getTime() - durationMs),
-      to: new Date(now.getTime() + MAX_TIMESTAMP_FUTURE_MS),
-      touchedSince,
-    })) {
-      const sessionStart = new Date(row.started_at_iso);
-      await batch.add({
-        clientId: meter.clientId,
-        slug: meter.slug,
-        subject: row.subject,
-        sessionStart,
-        usage: row.usage,
-        expireAtSeconds: sessionExpireAt(sessionStart, durationMs),
-      });
+  private async *inBatches<T>(items: AsyncIterable<T>): AsyncGenerator<T[]> {
+    let batch: T[] = [];
+    for await (const item of items) {
+      batch.push(item);
+      if (batch.length >= this.usageCountersConfig.refillBatchSize) {
+        yield batch;
+        batch = [];
+      }
     }
-    await batch.flush();
-    return batch.written;
+    if (batch.length > 0) {
+      yield batch;
+    }
   }
 
-  private batch<T>(write: (items: T[]) => Promise<void>): WriteBatch<T> {
-    return new WriteBatch(write, this.usageCountersConfig.refillBatchSize);
-  }
-
-  private writeCounterTotals(totals: CounterTotal[]): Promise<void> {
+  private toCounterWrites(totals: CounterTotal[]): {
+    totals: CounterIncrement[];
+    expiries: CounterExpiry[];
+  } {
     const expiries = new Map(
       totals.map(({ key, expireAtSeconds }) => [key, { key, expireAtSeconds }])
     );
-    return this.usageCountersManager.writeCounterTotals(
-      totals.map(({ key, field, amount }) => ({ key, field, amount })),
-      Array.from(expiries.values())
-    );
+    return {
+      totals: totals.map(({ key, field, amount }) => ({ key, field, amount })),
+      expiries: Array.from(expiries.values()),
+    };
   }
 }
