@@ -30,13 +30,14 @@ import {
   MeteringUsageCountersConfig,
   MockMeteringUsageCountersConfig,
 } from './metering-usage-counters.config';
-import { ClickHouseError } from './metering.error';
+import { ClickHouseError, UsageCountersError } from './metering.error';
+import type { DedupeKeyState } from './metering.types';
 import { RefillMetrics } from './usage-refill.metrics';
 import {
   UsageCountersManager,
   type PopulationState,
 } from './usage-counters.manager';
-import { UsageRefillManager } from './usage-refill.manager';
+import { UsageRefillManager, type RefillBatch } from './usage-refill.manager';
 import { UsageRefillService } from './usage-refill.service';
 import { incrementedMetricValues, metricValues } from '../testing';
 
@@ -60,6 +61,45 @@ const POPULATED: PopulationState = {
   checkedAt: new Date('2026-11-05T13:36:00.000Z'),
 };
 
+const COUNTER_BATCH: Extract<RefillBatch, { kind: 'counters' }> = {
+  kind: 'counters',
+  totals: [1, 2, 3].map((day) => ({
+    key: 'usage-days:["vpn","chat","user-1","2026-11"]',
+    field: `d${day}`,
+    amount: day,
+  })),
+  expiries: [
+    {
+      key: 'usage-days:["vpn","chat","user-1","2026-11"]',
+      expireAtSeconds: 1_798_934_400,
+    },
+  ],
+};
+
+const SESSION_BATCH: Extract<RefillBatch, { kind: 'sessions' }> = {
+  kind: 'sessions',
+  sessions: [
+    {
+      clientId: 'vpn',
+      slug: 'chat',
+      subject: 'user-1',
+      sessionStart: new Date('2026-11-05T12:00:00.000Z'),
+      usage: 9,
+      expireAtSeconds: 1_793_901_600,
+    },
+  ],
+};
+
+const DEDUPE_KEYS: DedupeKeyState[] = [1, 2, 3, 4].map((index) => ({
+  key: `d:key-${index}`,
+  ttlSeconds: 60,
+}));
+
+async function* batchesOf<T>(batches: T[]): AsyncGenerator<T> {
+  for (const batch of batches) {
+    yield batch;
+  }
+}
 describe('UsageRefillService', () => {
   let service: UsageRefillService;
   let meteringConfigurationManager: jest.Mocked<
@@ -79,10 +119,13 @@ describe('UsageRefillService', () => {
       | 'resumeIngest'
       | 'markFullyPopulated'
       | 'markChecked'
+      | 'writeCounterTotals'
+      | 'writeSessions'
+      | 'writeDedupeKeys'
     >
   >;
   let refillManager: jest.Mocked<
-    Pick<UsageRefillManager, 'refillMeter' | 'refillDedupeKeys'>
+    Pick<UsageRefillManager, 'meterBatches' | 'dedupeKeyBatches'>
   >;
   let statsd: jest.Mocked<Pick<StatsD, 'increment' | 'timing' | 'gauge'>>;
   let registry: Registry;
@@ -111,12 +154,17 @@ describe('UsageRefillService', () => {
       resumeIngest: jest.fn().mockResolvedValue(undefined),
       markFullyPopulated: jest.fn().mockResolvedValue(undefined),
       markChecked: jest.fn().mockResolvedValue(undefined),
+      writeCounterTotals: jest.fn().mockResolvedValue(undefined),
+      writeSessions: jest.fn().mockResolvedValue(undefined),
+      writeDedupeKeys: jest.fn().mockResolvedValue(undefined),
     };
     refillManager = {
-      refillMeter: jest
+      meterBatches: jest
         .fn()
-        .mockResolvedValue({ counters: 3, sessions: 0, dedupeKeys: 0 }),
-      refillDedupeKeys: jest.fn().mockResolvedValue(4),
+        .mockImplementation(() => batchesOf([COUNTER_BATCH])),
+      dedupeKeyBatches: jest
+        .fn()
+        .mockImplementation(() => batchesOf([DEDUPE_KEYS])),
     };
     statsd = { increment: jest.fn(), timing: jest.fn(), gauge: jest.fn() };
     logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
@@ -151,7 +199,7 @@ describe('UsageRefillService', () => {
     it('only records the check', async () => {
       await expect(service.refillIfNeeded(NOW)).resolves.toBe('checked');
 
-      expect(refillManager.refillMeter).not.toHaveBeenCalled();
+      expect(refillManager.meterBatches).not.toHaveBeenCalled();
       expect(countersManager.pauseIngest).not.toHaveBeenCalled();
       expect(countersManager.markChecked).toHaveBeenCalledWith(RUN_ID, NOW);
     });
@@ -200,7 +248,7 @@ describe('UsageRefillService', () => {
     it('refills every configured active meter for all subjects', async () => {
       await expect(service.refillIfNeeded(NOW)).resolves.toBe('refilled');
 
-      expect(refillManager.refillMeter).toHaveBeenCalledWith(
+      expect(refillManager.meterBatches).toHaveBeenCalledWith(
         { ...CHAT, window: MONTHLY },
         null,
         NOW
@@ -222,7 +270,7 @@ describe('UsageRefillService', () => {
     it('rebuilds the dedupe keys of the whole dedupe TTL', async () => {
       await service.refillIfNeeded(NOW);
 
-      expect(refillManager.refillDedupeKeys).toHaveBeenCalledWith(
+      expect(refillManager.dedupeKeyBatches).toHaveBeenCalledWith(
         new Date(
           NOW.getTime() - MockMeteringRedisConfig.dedupeTtlSeconds * 1000
         ),
@@ -250,7 +298,7 @@ describe('UsageRefillService', () => {
       expect(countersManager.resumeIngest).toHaveBeenCalledTimes(1);
       expect(
         countersManager.pauseIngest.mock.invocationCallOrder[0]
-      ).toBeLessThan(refillManager.refillMeter.mock.invocationCallOrder[0]);
+      ).toBeLessThan(refillManager.meterBatches.mock.invocationCallOrder[0]);
     });
 
     it('marks Redis fully populated and records the meter fingerprints once done', async () => {
@@ -265,18 +313,58 @@ describe('UsageRefillService', () => {
       );
     });
 
+    it('writes each counter batch through the usage counters', async () => {
+      await service.refillIfNeeded(NOW);
+
+      expect(countersManager.writeCounterTotals).toHaveBeenCalledWith(
+        COUNTER_BATCH.totals,
+        COUNTER_BATCH.expiries
+      );
+    });
+
+    it('writes each session batch through the usage counters', async () => {
+      refillManager.meterBatches.mockImplementation(() =>
+        batchesOf([SESSION_BATCH])
+      );
+
+      await service.refillIfNeeded(NOW);
+
+      expect(countersManager.writeSessions).toHaveBeenCalledWith(
+        SESSION_BATCH.sessions
+      );
+    });
+
+    it('writes each dedupe key batch through the usage counters', async () => {
+      await service.refillIfNeeded(NOW);
+
+      expect(countersManager.writeDedupeKeys).toHaveBeenCalledWith(DEDUPE_KEYS);
+    });
+
+    it('resumes ingest but does not mark Redis populated when a write fails', async () => {
+      countersManager.writeCounterTotals.mockRejectedValue(
+        new UsageCountersError('writeCounterTotals', new Error('OOM'))
+      );
+
+      await expect(service.refillIfNeeded(NOW)).rejects.toThrow(
+        UsageCountersError
+      );
+      expect(countersManager.resumeIngest).toHaveBeenCalledTimes(1);
+      expect(countersManager.markFullyPopulated).not.toHaveBeenCalled();
+    });
+
     it('skips a meter that is no longer configured', async () => {
       meteringConfigurationManager.getMeterBySlug.mockResolvedValue(null);
 
       await service.refillIfNeeded(NOW);
 
-      expect(refillManager.refillMeter).not.toHaveBeenCalled();
+      expect(refillManager.meterBatches).not.toHaveBeenCalled();
     });
 
     it('resumes ingest but does not mark Redis populated when the refill fails', async () => {
-      refillManager.refillMeter.mockRejectedValue(
-        new ClickHouseError('stream', new Error('timeout'))
-      );
+      refillManager.meterBatches.mockImplementation(async function* () {
+        yield* [];
+        throw new ClickHouseError('stream', new Error('timeout'));
+      });
 
       await expect(service.refillIfNeeded(NOW)).rejects.toThrow(
         ClickHouseError
@@ -299,12 +387,12 @@ describe('UsageRefillService', () => {
 
       await expect(service.refillIfNeeded(NOW)).resolves.toBe('repaired');
 
-      expect(refillManager.refillMeter).toHaveBeenCalledWith(
+      expect(refillManager.meterBatches).toHaveBeenCalledWith(
         { ...CHAT, window: MONTHLY },
         since,
         NOW
       );
-      expect(refillManager.refillDedupeKeys).toHaveBeenCalledWith(since, NOW);
+      expect(refillManager.dedupeKeyBatches).toHaveBeenCalledWith(since, NOW);
     });
 
     it('records the new run id without marking a full refill', async () => {
@@ -336,7 +424,7 @@ describe('UsageRefillService', () => {
 
       await expect(service.refillIfNeeded(NOW)).resolves.toBe('meters-rebuilt');
 
-      expect(refillManager.refillMeter.mock.calls).toEqual([
+      expect(refillManager.meterBatches.mock.calls).toEqual([
         [{ ...CHAT, window: MONTHLY }, null, NOW],
       ]);
     });
@@ -344,7 +432,7 @@ describe('UsageRefillService', () => {
     it('does not rebuild dedupe keys', async () => {
       await service.refillIfNeeded(NOW);
 
-      expect(refillManager.refillDedupeKeys).not.toHaveBeenCalled();
+      expect(refillManager.dedupeKeyBatches).not.toHaveBeenCalled();
     });
 
     it('records the new fingerprint', async () => {
@@ -374,7 +462,7 @@ describe('UsageRefillService', () => {
     it('does not rebuild it or pause ingest', async () => {
       await expect(service.refillIfNeeded(NOW)).resolves.toBe('checked');
 
-      expect(refillManager.refillMeter).not.toHaveBeenCalled();
+      expect(refillManager.meterBatches).not.toHaveBeenCalled();
       expect(countersManager.pauseIngest).not.toHaveBeenCalled();
     });
 
@@ -427,7 +515,7 @@ describe('UsageRefillService', () => {
       it('refills the other meters and marks Redis fully populated', async () => {
         await expect(service.refillIfNeeded(NOW)).resolves.toBe('refilled');
 
-        expect(refillManager.refillMeter.mock.calls).toEqual([
+        expect(refillManager.meterBatches.mock.calls).toEqual([
           [{ ...CHAT, window: MONTHLY }, null, NOW],
         ]);
         expect(countersManager.markFullyPopulated).toHaveBeenCalledWith(

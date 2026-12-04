@@ -106,6 +106,17 @@ export interface CounterExpiry {
   expireAtSeconds: number;
 }
 
+export interface SessionState extends MeterSubjectKey {
+  sessionStart: Date;
+  usage: number;
+  expireAtSeconds: number;
+}
+
+export interface DedupeKeyState {
+  key: string;
+  ttlSeconds: number;
+}
+
 export interface SessionEventWrite {
   key: string;
   eventTimeMs: number;

@@ -20,11 +20,13 @@ import { MeteringSweepManager } from './metering-sweep.manager';
 import { MeteringUsageCountersConfig } from './metering-usage-counters.config';
 import type { MeterKey } from './metering.types';
 import { UsageCountersManager } from './usage-counters.manager';
-import {
-  UsageRefillManager,
-  type RefillCounts,
-  type RefillMeter,
-} from './usage-refill.manager';
+import { UsageRefillManager, type RefillMeter } from './usage-refill.manager';
+
+interface RefillCounts {
+  counters: number;
+  sessions: number;
+  dedupeKeys: number;
+}
 
 export type UsageRefillOutcome =
   'refilled' | 'repaired' | 'meters-rebuilt' | 'checked';
@@ -229,19 +231,12 @@ export class UsageRefillService {
   ): Promise<void> {
     const totals: RefillCounts = { counters: 0, sessions: 0, dedupeKeys: 0 };
     for (const meter of meters) {
-      const counts = await this.usageRefillManager.refillMeter(
-        meter,
-        touchedSince,
-        now
-      );
+      const counts = await this.refillMeter(meter, touchedSince, now);
       totals.counters += counts.counters;
       totals.sessions += counts.sessions;
     }
     if (dedupeSince) {
-      totals.dedupeKeys = await this.usageRefillManager.refillDedupeKeys(
-        dedupeSince,
-        now
-      );
+      totals.dedupeKeys = await this.refillDedupeKeys(dedupeSince, now);
     }
     this.statsd.gauge('metering.refill.counters', totals.counters);
     this.statsd.gauge('metering.refill.sessions', totals.sessions);
@@ -252,5 +247,45 @@ export class UsageRefillService {
     this.logger.log(
       `Refilled ${totals.counters} counters, ${totals.sessions} sessions and ${totals.dedupeKeys} dedupe keys for ${meters.length} meters`
     );
+  }
+
+  private async refillMeter(
+    meter: RefillMeter,
+    touchedSince: Date | null,
+    now: Date
+  ): Promise<RefillCounts> {
+    const counts: RefillCounts = { counters: 0, sessions: 0, dedupeKeys: 0 };
+    for await (const batch of this.usageRefillManager.meterBatches(
+      meter,
+      touchedSince,
+      now
+    )) {
+      if (batch.kind === 'sessions') {
+        await this.usageCountersManager.writeSessions(batch.sessions);
+        counts.sessions += batch.sessions.length;
+      } else {
+        await this.usageCountersManager.writeCounterTotals(
+          batch.totals,
+          batch.expiries
+        );
+        counts.counters += batch.totals.length;
+      }
+    }
+    return counts;
+  }
+
+  private async refillDedupeKeys(
+    ingestedSince: Date,
+    now: Date
+  ): Promise<number> {
+    let written = 0;
+    for await (const keys of this.usageRefillManager.dedupeKeyBatches(
+      ingestedSince,
+      now
+    )) {
+      await this.usageCountersManager.writeDedupeKeys(keys);
+      written += keys.length;
+    }
+    return written;
   }
 }
