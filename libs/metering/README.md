@@ -26,4 +26,4 @@ Sliding windows are counted in whole hours, so their duration must be a multiple
 
 ## Running the metrics job
 
-`metering-metrics` sends usage gauges for every meter the sweep has seen on `METERING_METRICS_SCHEDULER_CONFIG__CRON`, every 5 minutes by default, on one instance at a time. For each meter it reports the limit, the subjects with usage today (UTC), and the subjects notified at each threshold in the current window.
+`metering-metrics` sends usage gauges for every meter the sweep has seen on `METERING_METRICS_SCHEDULER_CONFIG__CRON`, every 5 minutes by default, on one instance at a time. For each meter it reports the limit and the subjects notified at each threshold in the current window.
