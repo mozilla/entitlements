@@ -81,7 +81,31 @@ describe('MeteringPublisherManager', () => {
     expect(topic).toHaveBeenCalledWith(
       MockMeteringPubSubConfig.topicName,
       expect.objectContaining({
-        gaxOpts: { timeout: 10_000 },
+        gaxOpts: {
+          retry: {
+            backoffSettings: expect.objectContaining({
+              maxRetryDelayMillis: 500,
+              totalTimeoutMillis: 10_000,
+            }),
+          },
+        },
+      })
+    );
+  });
+
+  it('gives each publish attempt 2 seconds before retrying', () => {
+    expect(topic).toHaveBeenCalledWith(
+      MockMeteringPubSubConfig.topicName,
+      expect.objectContaining({
+        gaxOpts: {
+          retry: {
+            backoffSettings: expect.objectContaining({
+              initialRpcTimeoutMillis: 2_000,
+              rpcTimeoutMultiplier: 1,
+              maxRpcTimeoutMillis: 2_000,
+            }),
+          },
+        },
       })
     );
   });
