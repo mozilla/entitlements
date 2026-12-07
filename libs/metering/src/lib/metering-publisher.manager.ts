@@ -18,6 +18,7 @@ import { MeteringPubSubConfig } from './metering-pubsub.config';
 import { MeteringPubSubClient } from './metering-pubsub.provider';
 import { toError } from './utils/toError';
 
+const PUBLISH_ATTEMPT_TIMEOUT_MS = 2_000;
 const PUBLISH_TIMEOUT_MS = 10_000;
 
 @Injectable()
@@ -36,7 +37,19 @@ export class MeteringPublisherManager {
         maxMessages: meteringPubSubConfig.publishBatchSize,
         maxMilliseconds: meteringPubSubConfig.publishBatchIntervalMs,
       },
-      gaxOpts: { timeout: PUBLISH_TIMEOUT_MS },
+      gaxOpts: {
+        retry: {
+          backoffSettings: {
+            initialRetryDelayMillis: 100,
+            retryDelayMultiplier: 4,
+            maxRetryDelayMillis: 500,
+            initialRpcTimeoutMillis: PUBLISH_ATTEMPT_TIMEOUT_MS,
+            rpcTimeoutMultiplier: 1,
+            maxRpcTimeoutMillis: PUBLISH_ATTEMPT_TIMEOUT_MS,
+            totalTimeoutMillis: PUBLISH_TIMEOUT_MS,
+          },
+        },
+      },
     });
   }
 
