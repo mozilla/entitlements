@@ -3,9 +3,8 @@
 ## Rules
 
 - **Secrets:** never read/print/summarize/transmit secret files/values; use placeholders (`YOUR_API_KEY_HERE`). The committed root `dev.env` is an exception since it holds local-only defaults; real values belong in `dev.local.env` (gitignored, do not read).
-- **External network:** only with explicit approval to a trusted/documented endpoint.
 - **Pipelines & contracts:** flag breaking API changes, including the metering HTTP API, and the webhook payload and signature. Make sure to call out changes that may affect our cached data in Redis, ClickHouse (requiring migration), or in our pub/sub queue and plan accordingly.
-- **Published migrations:** **NEVER edit** existing ClickHouse migration files under `libs/metering/migrations/clickhouse/`. Add a new forward migration and bump `target-patch.json`. See that directory's README for the schema constraints.
+- **Published migrations:** **NEVER edit** database migrations once they've been merged to main, since they're now locked into a release. Add a new forward migration and bump `target-patch.json`. See that directory's README for the schema constraints.
 - **Validation:** you must always validate your changes in localdev prior to calling tasks complete. This involves exercising the changes you made with something such as curl or a playwright browser.
 - **Typecasts:** If you're typecasting, you're doing something wrong. Unless there's a _very_ good reason do _not_ typecast or use `any`. You _must_ confirm with the user in _all cases_ before you typecast _anything_. This requirement can be considered as strict as asking for sudo permissions. No exceptions.
 
@@ -13,7 +12,7 @@
 
 - **Performance:** performance is incredibly important in this repo, since this service must serve 10k+ RPS. When planning, reviewing, or writing code, keep performance impact in mind. When doing work that may impact performance, call it out and suggest benchmarking. Remember that performance in localdev will likely be better than on production servers, since production CPUs are slower than localdev.
 - **Metering Durability:** We provide a durable ingestion pipeline that should be reliable and robust. It's important for ingest to continue working even if Redis or ClickHouse are down. Consider failure modes, and recovery. This system gates critical downstream services, and downtime must be avoided.
-- **Counting:** If there's every a potential for error (for instance during failure scenarios), we always aim to under-count rather than over-count. Inaccuracy should be avoided where possible, however.
+- **Counting:** If there's ever a potential for error (for instance during failure scenarios), we always aim to under-count rather than over-count. Inaccuracy should be avoided where possible, however.
 
 ## Repository Layout
 
@@ -101,3 +100,4 @@ fix(deps): add @opentelemetry/semantic-conventions as a runtime dep
 - **Meta-commentary must save the reader work.** Out-of-scope notes and rejected alternatives earn their place when a reviewer would otherwise ask; narrating the diff's boundaries doesn't.
 - **Ticket refs in code only where the history is the answer.** Put the why in the comment. An `ENT-123` pointer fits when the code reads as complex or non-standard and the explanation outgrows a comment — a workaround, an external constraint. Not in test names. Leave existing refs alone.
 - **Paths earn their place.** Name a file when it saves the reader a search. Skip it when the diff or a reference section already points there.
+- **Focused tickets.** Avoid superfluous detail. Focus on what the problem is. If there is a known solution that has been decided, that can be included at the end. List acceptance criteria, and expected behavior.
