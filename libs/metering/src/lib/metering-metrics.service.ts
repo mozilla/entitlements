@@ -24,6 +24,7 @@ import type {
 } from './metering.types';
 import { MeteringMetricsManager } from './metering-metrics.manager';
 import { MeteringSweepManager } from './metering-sweep.manager';
+import { UsageCountersManager } from './usage-counters.manager';
 import { resolveWindow } from './utils/resolveWindow';
 
 const meterId = (
@@ -37,6 +38,7 @@ export class MeteringMetricsService {
     private readonly meteringConfigurationManager: MeteringConfigurationManager,
     private readonly meteringMetricsManager: MeteringMetricsManager,
     private readonly meteringSweepManager: MeteringSweepManager,
+    private readonly usageCountersManager: UsageCountersManager,
     @Inject(StatsDService) private readonly statsd: StatsD,
     private readonly metrics: MetricsReportMetrics,
     @Inject(Logger) private readonly logger: LoggerService
@@ -122,15 +124,22 @@ export class MeteringMetricsService {
       return 'meter-not-configured';
     }
 
-    const notifiedSubjectCounts =
-      await this.meteringMetricsManager.findNotifiedSubjectCounts({
+    const [activeSubjectCountToday, notifiedSubjectCounts] = await Promise.all([
+      this.usageCountersManager.findActiveSubjectCount(params, now),
+      this.meteringMetricsManager.findNotifiedSubjectCounts({
         ...params,
         from: this.currentWindowStart(meter, now),
         to: now,
         thresholds: this.notifiedThresholds(meterResult, meter),
-      });
+      }),
+    ]);
 
-    this.sendGauges(params, meter, notifiedSubjectCounts);
+    this.sendGauges(
+      params,
+      meter,
+      activeSubjectCountToday,
+      notifiedSubjectCounts
+    );
     return 'reported';
   }
 
@@ -156,6 +165,7 @@ export class MeteringMetricsService {
   private sendGauges(
     params: MeterKey,
     meter: StrapiMeter,
+    activeSubjectCountToday: number | undefined,
     notifiedSubjectCounts: NotifiedSubjectCount[]
   ): void {
     const tags = { clientId: params.clientId, slug: params.slug };
@@ -163,6 +173,13 @@ export class MeteringMetricsService {
       ...tags,
       unit: meter.unit,
     });
+    if (activeSubjectCountToday !== undefined) {
+      this.statsd.gauge(
+        'metering.metrics.active_subjects_today',
+        activeSubjectCountToday,
+        tags
+      );
+    }
     const labels = { client_id: params.clientId, slug: params.slug };
     const { series } = this.metrics;
     series.set(
@@ -170,6 +187,13 @@ export class MeteringMetricsService {
       { ...labels, unit: meter.unit },
       meter.limit
     );
+    if (activeSubjectCountToday !== undefined) {
+      series.set(
+        this.metrics.activeSubjectsToday,
+        labels,
+        activeSubjectCountToday
+      );
+    }
     for (const { threshold, subjectCount } of notifiedSubjectCounts) {
       this.statsd.gauge('metering.metrics.notified_subjects', subjectCount, {
         ...tags,

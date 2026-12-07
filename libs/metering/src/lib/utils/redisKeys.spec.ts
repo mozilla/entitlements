@@ -2,7 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { dedupeKey, isDedupeStoredValue, legacyDedupeKey } from './redisKeys';
+import {
+  activeSubjectsKey,
+  dedupeKey,
+  isDedupeStoredValue,
+  legacyDedupeKey,
+} from './redisKeys';
 
 describe('dedupeKey', () => {
   it('hashes the client id and event id hash into 11 base64url characters', () => {
@@ -21,6 +26,14 @@ describe('dedupeKey', () => {
 describe('legacyDedupeKey', () => {
   it('keeps the client id and event id hash in a JSON array', () => {
     expect(legacyDedupeKey('vpn', '1234')).toBe('dedupe:["vpn","1234"]');
+  });
+});
+
+describe('activeSubjectsKey', () => {
+  it('keeps the client id, slug, and day in a JSON array', () => {
+    expect(
+      activeSubjectsKey({ clientId: 'vpn', slug: 'bandwidth' }, '2026-12-01')
+    ).toBe('active-subjects:["vpn","bandwidth","2026-12-01"]');
   });
 });
 

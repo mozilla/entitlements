@@ -52,6 +52,8 @@ export interface MeteringRedisPipeline {
   hmget(key: string, ...fields: string[]): unknown;
   hincrby(key: string, field: string, increment: number): unknown;
   expireat(key: string, timestamp: number): unknown;
+  pfadd(key: string, ...elements: string[]): unknown;
+  pfcount(key: string): unknown;
   eval(
     script: string,
     numKeys: number,
@@ -113,10 +115,17 @@ export interface SessionEventWrite {
   durationMs: number;
 }
 
+export interface ActiveSubjectsWrite {
+  key: string;
+  subjects: string[];
+  expireAtSeconds: number;
+}
+
 export interface CounterWrites {
   increments: CounterIncrement[];
   expiries: CounterExpiry[];
   sessionEvents: SessionEventWrite[];
+  activeSubjects: ActiveSubjectsWrite[];
 }
 
 export interface CounterRead {

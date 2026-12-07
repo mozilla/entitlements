@@ -4,7 +4,7 @@
 
 import * as crypto from 'node:crypto';
 
-import type { MeterSubjectKey } from '../metering.types';
+import type { MeterKey, MeterSubjectKey } from '../metering.types';
 
 export const REDIS_FULLY_POPULATED_KEY = 'redis-fully-populated';
 export const INGEST_PAUSED_KEY = 'ingest-paused';
@@ -42,6 +42,10 @@ export function hourCountersKey(key: MeterSubjectKey, day: string): string {
 
 export function sessionKey(key: MeterSubjectKey): string {
   return `session:${JSON.stringify([key.clientId, key.slug, key.subject])}`;
+}
+
+export function activeSubjectsKey(key: MeterKey, day: string): string {
+  return `active-subjects:${JSON.stringify([key.clientId, key.slug, day])}`;
 }
 
 export function usageGrantsCacheKey(subject: string): string {

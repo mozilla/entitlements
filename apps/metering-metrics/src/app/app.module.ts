@@ -13,6 +13,7 @@ import {
   ClickHouseMetrics,
   ClickHouseRateLimitersProvider,
   MeteringLockRedisClientProvider,
+  MeteringRedisClientProvider,
   MeteringMetricsManager,
   MeteringMetricsRepository,
   MeteringMetricsService,
@@ -22,6 +23,7 @@ import {
   MeteringSweepRepository,
   MetricsReportMetrics,
   SchedulerMetrics,
+  UsageCountersManager,
 } from '@entitlements/metering';
 import {
   MeteringConfigurationManager,
@@ -63,6 +65,7 @@ import { AppService } from './app.service';
     FirestoreProvider,
     MeteringConfigurationManager,
     MeteringLockRedisClientProvider,
+    MeteringRedisClientProvider,
     RedisLockStore,
     MeteringMetricsManager,
     MeteringMetricsRepository,
@@ -78,6 +81,7 @@ import { AppService } from './app.service';
     PrometheusServer,
     StatsDProvider,
     StrapiClient,
+    UsageCountersManager,
   ],
 })
 export class AppModule implements OnApplicationShutdown {

@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import {
+  activeSubjectsExpireAt,
   dayCountersExpireAt,
   hourCountersExpireAt,
   sessionExpireAt,
@@ -44,6 +45,14 @@ describe('counterExpiry', () => {
           FIVE_HOURS_MS
         )
       ).toBe(seconds('2026-11-06T06:00:00.000Z'));
+    });
+  });
+
+  describe('activeSubjectsExpireAt', () => {
+    it('keeps a day of active subjects until a day past the day end', () => {
+      expect(activeSubjectsExpireAt(new Date('2026-11-05T13:00:00.000Z'))).toBe(
+        seconds('2026-11-07T00:00:00.000Z')
+      );
     });
   });
 

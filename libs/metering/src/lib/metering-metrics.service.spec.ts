@@ -19,11 +19,12 @@ import {
 } from '@entitlements/shared/metrics/statsd';
 import { PrometheusRegistry } from '@entitlements/shared/metrics/prometheus';
 
-import { ClickHouseError } from './metering.error';
+import { ClickHouseError, UsageCountersError } from './metering.error';
 import { MeteringMetricsManager } from './metering-metrics.manager';
 import { MeteringMetricsService } from './metering-metrics.service';
 import { MeteringSweepManager } from './metering-sweep.manager';
 import { MetricsReportMetrics } from './metering-metrics.metrics';
+import { UsageCountersManager } from './usage-counters.manager';
 import { metricValues } from '../testing';
 
 const CLIENT_ID = 'vpn';
@@ -41,6 +42,9 @@ describe('MeteringMetricsService', () => {
   >;
   let meteringSweepManager: jest.Mocked<
     Pick<MeteringSweepManager, 'findSweptMeters'>
+  >;
+  let usageCountersManager: jest.Mocked<
+    Pick<UsageCountersManager, 'findActiveSubjectCount'>
   >;
   let statsd: jest.Mocked<Pick<StatsD, 'increment' | 'timing' | 'gauge'>>;
   let registry: Registry;
@@ -89,6 +93,9 @@ describe('MeteringMetricsService', () => {
     meteringSweepManager = {
       findSweptMeters: jest.fn().mockResolvedValue([]),
     };
+    usageCountersManager = {
+      findActiveSubjectCount: jest.fn().mockResolvedValue(42),
+    };
     statsd = { increment: jest.fn(), timing: jest.fn(), gauge: jest.fn() };
     logger = { error: jest.fn(), log: jest.fn(), warn: jest.fn() };
 
@@ -101,6 +108,7 @@ describe('MeteringMetricsService', () => {
         },
         { provide: MeteringMetricsManager, useValue: meteringMetricsManager },
         { provide: MeteringSweepManager, useValue: meteringSweepManager },
+        { provide: UsageCountersManager, useValue: usageCountersManager },
         { provide: StatsDService, useValue: statsd },
         { provide: PrometheusRegistry, useValue: registry },
         MetricsReportMetrics,
@@ -109,6 +117,17 @@ describe('MeteringMetricsService', () => {
     }).compile();
 
     service = moduleRef.get(MeteringMetricsService);
+  });
+
+  describe('subjects today', () => {
+    it('counts the active subjects of the meter as of now', async () => {
+      await service.report(params, NOW);
+
+      expect(usageCountersManager.findActiveSubjectCount).toHaveBeenCalledWith(
+        params,
+        NOW
+      );
+    });
   });
 
   describe('subjects notified', () => {
@@ -230,6 +249,14 @@ describe('MeteringMetricsService', () => {
       ).not.toHaveBeenCalled();
     });
 
+    it('does not query Redis', async () => {
+      await service.report(params, NOW);
+
+      expect(
+        usageCountersManager.findActiveSubjectCount
+      ).not.toHaveBeenCalled();
+    });
+
     it('sends no gauges', async () => {
       await service.report(params, NOW);
 
@@ -249,6 +276,14 @@ describe('MeteringMetricsService', () => {
 
       expect(gaugesNamed('metering.metrics.meter_limit')).toEqual([
         ['metering.metrics.meter_limit', 100, { ...TAGS, unit: 'tokens' }],
+      ]);
+    });
+
+    it('reports how many subjects have usage today', async () => {
+      await service.report(params, NOW);
+
+      expect(gaugesNamed('metering.metrics.active_subjects_today')).toEqual([
+        ['metering.metrics.active_subjects_today', 42, TAGS],
       ]);
     });
 
@@ -274,6 +309,42 @@ describe('MeteringMetricsService', () => {
 
       expect(await metricValues(registry, 'metering_meter_limit')).toEqual([
         { value: 100, labels: { ...LABELS, unit: 'tokens' } },
+      ]);
+    });
+
+    it('sets the active-subjects-today gauge in Prometheus', async () => {
+      await service.report(params, NOW);
+
+      expect(
+        await metricValues(registry, 'metering_active_subjects_today')
+      ).toEqual([{ value: 42, labels: LABELS }]);
+    });
+
+    it('sends no active-subjects-today gauge while Redis is not fully populated', async () => {
+      usageCountersManager.findActiveSubjectCount.mockResolvedValue(undefined);
+
+      await service.report(params, NOW);
+
+      expect(gaugesNamed('metering.metrics.active_subjects_today')).toEqual([]);
+    });
+
+    it('sets no active-subjects-today gauge in Prometheus while Redis is not fully populated', async () => {
+      usageCountersManager.findActiveSubjectCount.mockResolvedValue(undefined);
+
+      await service.report(params, NOW);
+
+      expect(
+        await metricValues(registry, 'metering_active_subjects_today')
+      ).toEqual([]);
+    });
+
+    it('still reports the meter limit while Redis is not fully populated', async () => {
+      usageCountersManager.findActiveSubjectCount.mockResolvedValue(undefined);
+
+      await service.report(params, NOW);
+
+      expect(gaugesNamed('metering.metrics.meter_limit')).toEqual([
+        ['metering.metrics.meter_limit', 100, { ...TAGS, unit: 'tokens' }],
       ]);
     });
 
@@ -394,6 +465,29 @@ describe('MeteringMetricsService', () => {
       expect(
         await metricValues(registry, 'metering_metrics_report_total')
       ).toEqual([{ value: 1, labels: { outcome: 'error', slug: SLUG } }]);
+    });
+
+    it('rethrows when the active subjects count fails', async () => {
+      usageCountersManager.findActiveSubjectCount.mockRejectedValue(
+        new UsageCountersError('findActiveSubjectCount', new Error('down'))
+      );
+
+      await expect(service.report(params, NOW)).rejects.toThrow(
+        UsageCountersError
+      );
+    });
+
+    it('counts an error outcome when the active subjects count fails', async () => {
+      usageCountersManager.findActiveSubjectCount.mockRejectedValue(
+        new UsageCountersError('findActiveSubjectCount', new Error('down'))
+      );
+
+      await service.report(params, NOW).catch(() => undefined);
+
+      expect(statsd.increment).toHaveBeenCalledWith('metering.metrics_report', {
+        outcome: 'error',
+        slug: SLUG,
+      });
     });
 
     it('rethrows when the meter lookup fails', async () => {
@@ -608,6 +702,31 @@ describe('MeteringMetricsService', () => {
       await service.reportAll(NOW);
 
       expect(await metricValues(registry, 'metering_meter_limit')).toEqual([]);
+    });
+
+    it('drops the active-subjects-today gauge of a meter that is no longer swept', async () => {
+      meteringSweepManager.findSweptMeters.mockResolvedValueOnce([params]);
+      await service.reportAll(NOW);
+
+      await service.reportAll(NOW);
+
+      expect(
+        await metricValues(registry, 'metering_active_subjects_today')
+      ).toEqual([]);
+    });
+
+    it('drops the active-subjects-today gauge while Redis is not fully populated', async () => {
+      meteringSweepManager.findSweptMeters.mockResolvedValue([params]);
+      await service.reportAll(NOW);
+      usageCountersManager.findActiveSubjectCount.mockResolvedValueOnce(
+        undefined
+      );
+
+      await service.reportAll(NOW);
+
+      expect(
+        await metricValues(registry, 'metering_active_subjects_today')
+      ).toEqual([]);
     });
 
     it('keeps the previous gauges of a meter whose report fails', async () => {

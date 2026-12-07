@@ -46,6 +46,8 @@ export function recordingRedisPipeline(
     hmget: record('hmget'),
     hincrby: record('hincrby'),
     expireat: record('expireat'),
+    pfadd: record('pfadd'),
+    pfcount: record('pfcount'),
     eval: record('eval'),
     exec: () => Promise.resolve(replies),
   };
@@ -61,6 +63,8 @@ export function rejectingRedisPipeline(err: Error): MeteringRedisPipeline {
     hmget: ignore,
     hincrby: ignore,
     expireat: ignore,
+    pfadd: ignore,
+    pfcount: ignore,
     eval: ignore,
     exec: () => Promise.reject(err),
   };

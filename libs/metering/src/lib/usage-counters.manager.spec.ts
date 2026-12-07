@@ -30,6 +30,7 @@ const NO_COUNTER_WRITES: CounterWrites = {
   increments: [],
   expiries: [],
   sessionEvents: [],
+  activeSubjects: [],
 };
 
 describe('UsageCountersManager', () => {
@@ -315,6 +316,60 @@ describe('UsageCountersManager', () => {
     });
   });
 
+  describe('findActiveSubjectCount', () => {
+    const METER_KEY = { clientId: 'vpn', slug: 'chat' };
+
+    it('returns the estimated count of subjects active today', async () => {
+      replyWith([
+        [null, POPULATED],
+        [null, 42],
+      ]);
+
+      await expect(
+        manager.findActiveSubjectCount(METER_KEY, NOW)
+      ).resolves.toBe(42);
+    });
+
+    it('reads the readiness marker and counts the key of the current UTC day in one round trip', async () => {
+      replyWith([
+        [null, POPULATED],
+        [null, 0],
+      ]);
+
+      await manager.findActiveSubjectCount(METER_KEY, NOW);
+
+      expect(redis.pipeline).toHaveBeenCalledTimes(1);
+      expect(commands).toEqual([
+        { command: 'get', args: ['redis-fully-populated'] },
+        {
+          command: 'pfcount',
+          args: ['active-subjects:["vpn","chat","2026-11-05"]'],
+        },
+      ]);
+    });
+
+    it('returns undefined while Redis is not fully populated', async () => {
+      replyWith([
+        [null, null],
+        [null, 42],
+      ]);
+
+      await expect(
+        manager.findActiveSubjectCount(METER_KEY, NOW)
+      ).resolves.toBeUndefined();
+    });
+
+    it('wraps a Redis failure in UsageCountersError', async () => {
+      redis.pipeline.mockReturnValueOnce(
+        rejectingRedisPipeline(new Error('ECONNRESET'))
+      );
+
+      await expect(
+        manager.findActiveSubjectCount(METER_KEY, NOW)
+      ).rejects.toThrow(UsageCountersError);
+    });
+  });
+
   describe('isIngestAllowed', () => {
     const RUN_ID = 'abc123';
 
@@ -587,15 +642,40 @@ describe('UsageCountersManager', () => {
       ]);
 
       await manager.confirm(['vpn:e1'], {
+        ...NO_COUNTER_WRITES,
         increments: [{ key: 'usage-days:k', field: 'd15', amount: 7 }],
         expiries: [{ key: 'usage-days:k', expireAtSeconds: 1_780_000_000 }],
-        sessionEvents: [],
       });
 
       expect(redis.multi).toHaveBeenCalledTimes(1);
       expect(commands.slice(1)).toEqual([
         { command: 'hincrby', args: ['usage-days:k', 'd15', 7] },
         { command: 'expireat', args: ['usage-days:k', 1_780_000_000] },
+      ]);
+    });
+
+    it('adds the active subjects of each meter and day with their expiry in the same transaction', async () => {
+      replyToMultiWith([
+        [null, 'OK'],
+        [null, 1],
+        [null, 1],
+      ]);
+
+      await manager.confirm(['vpn:e1'], {
+        ...NO_COUNTER_WRITES,
+        activeSubjects: [
+          {
+            key: 'active-subjects:k',
+            subjects: ['user-1', 'user-2'],
+            expireAtSeconds: 1_780_000_000,
+          },
+        ],
+      });
+
+      expect(redis.multi).toHaveBeenCalledTimes(1);
+      expect(commands.slice(1)).toEqual([
+        { command: 'pfadd', args: ['active-subjects:k', 'user-1', 'user-2'] },
+        { command: 'expireat', args: ['active-subjects:k', 1_780_000_000] },
       ]);
     });
 
@@ -836,12 +916,59 @@ describe('UsageCountersManager', () => {
 
       await manager.writeCounterTotals(
         [{ key: 'usage-days:k', field: 'd5', amount: 12 }],
-        [{ key: 'usage-days:k', expireAtSeconds: 1_780_000_000 }]
+        [{ key: 'usage-days:k', expireAtSeconds: 1_780_000_000 }],
+        []
       );
 
       expect(commands).toEqual([
         { command: 'hset', args: ['usage-days:k', 'd5', 12] },
         { command: 'expireat', args: ['usage-days:k', 1_780_000_000] },
+      ]);
+    });
+
+    it('adds the active subjects of the totals with their expiry', async () => {
+      replyWith([
+        [null, 1],
+        [null, 1],
+        [null, 1],
+        [null, 1],
+      ]);
+
+      await manager.writeCounterTotals(
+        [{ key: 'usage-days:k', field: 'd5', amount: 12 }],
+        [{ key: 'usage-days:k', expireAtSeconds: 1_780_000_000 }],
+        [
+          {
+            key: 'active-subjects:k',
+            subjects: ['user-1'],
+            expireAtSeconds: 1_770_000_000,
+          },
+        ]
+      );
+
+      expect(commands.slice(2)).toEqual([
+        { command: 'pfadd', args: ['active-subjects:k', 'user-1'] },
+        { command: 'expireat', args: ['active-subjects:k', 1_770_000_000] },
+      ]);
+    });
+
+    it('adds active subjects with their expiry', async () => {
+      replyWith([
+        [null, 1],
+        [null, 1],
+      ]);
+
+      await manager.writeActiveSubjects([
+        {
+          key: 'active-subjects:k',
+          subjects: ['user-1', 'user-2'],
+          expireAtSeconds: 1_770_000_000,
+        },
+      ]);
+
+      expect(commands).toEqual([
+        { command: 'pfadd', args: ['active-subjects:k', 'user-1', 'user-2'] },
+        { command: 'expireat', args: ['active-subjects:k', 1_770_000_000] },
       ]);
     });
 
@@ -893,7 +1020,11 @@ describe('UsageCountersManager', () => {
     it.each([
       [
         'counter totals',
-        (m: UsageCountersManager) => m.writeCounterTotals([], []),
+        (m: UsageCountersManager) => m.writeCounterTotals([], [], []),
+      ],
+      [
+        'active subjects',
+        (m: UsageCountersManager) => m.writeActiveSubjects([]),
       ],
       ['sessions', (m: UsageCountersManager) => m.writeSessions([])],
       ['dedupe keys', (m: UsageCountersManager) => m.writeDedupeKeys([])],

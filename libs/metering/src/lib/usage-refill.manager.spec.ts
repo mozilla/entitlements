@@ -19,6 +19,7 @@ import { UsageCountersManager } from './usage-counters.manager';
 import { UsageRefillManager } from './usage-refill.manager';
 import { UsageRefillRepository } from './usage-refill.repository';
 import {
+  activeSubjectsExpireAt,
   dayCountersExpireAt,
   hourCountersExpireAt,
 } from './utils/counterExpiry';
@@ -56,7 +57,10 @@ describe('UsageRefillManager', () => {
   let countersManager: jest.Mocked<
     Pick<
       UsageCountersManager,
-      'writeCounterTotals' | 'writeSessions' | 'writeDedupeKeys'
+      | 'writeCounterTotals'
+      | 'writeActiveSubjects'
+      | 'writeSessions'
+      | 'writeDedupeKeys'
     >
   >;
 
@@ -69,6 +73,7 @@ describe('UsageRefillManager', () => {
     };
     countersManager = {
       writeCounterTotals: jest.fn().mockResolvedValue(undefined),
+      writeActiveSubjects: jest.fn().mockResolvedValue(undefined),
       writeSessions: jest.fn().mockResolvedValue(undefined),
       writeDedupeKeys: jest.fn().mockResolvedValue(undefined),
     };
@@ -131,8 +136,58 @@ describe('UsageRefillManager', () => {
               MONTHLY
             ),
           },
+        ],
+        [
+          {
+            key: 'active-subjects:["vpn","chat","2026-11-05"]',
+            subjects: ['user-1'],
+            expireAtSeconds: activeSubjectsExpireAt(
+              new Date('2026-11-05T00:00:00.000Z')
+            ),
+          },
         ]
       );
+    });
+
+    it("adds every subject of a day total in the batch to that day's active subjects", async () => {
+      repository.streamDayTotals.mockReturnValue(
+        rows([
+          { subject: 'user-1', day: '2026-11-05', usage: 12 },
+          { subject: 'user-2', day: '2026-11-05', usage: 3 },
+        ])
+      );
+
+      await manager.refillMeter(meter, null, NOW);
+
+      const [[, , activeSubjects]] =
+        countersManager.writeCounterTotals.mock.calls;
+      expect(activeSubjects).toEqual([
+        {
+          key: 'active-subjects:["vpn","chat","2026-11-05"]',
+          subjects: ['user-1', 'user-2'],
+          expireAtSeconds: activeSubjectsExpireAt(
+            new Date('2026-11-05T00:00:00.000Z')
+          ),
+        },
+      ]);
+    });
+
+    it("keeps each day's active subjects under that day's key", async () => {
+      repository.streamDayTotals.mockReturnValue(
+        rows([
+          { subject: 'user-1', day: '2026-11-04', usage: 1 },
+          { subject: 'user-1', day: '2026-11-05', usage: 2 },
+        ])
+      );
+
+      await manager.refillMeter(meter, null, NOW);
+
+      const [[, , activeSubjects]] =
+        countersManager.writeCounterTotals.mock.calls;
+      expect(activeSubjects.map((write) => write.key)).toEqual([
+        'active-subjects:["vpn","chat","2026-11-04"]',
+        'active-subjects:["vpn","chat","2026-11-05"]',
+      ]);
     });
 
     it('writes in batches of the configured size', async () => {
@@ -220,6 +275,34 @@ describe('UsageRefillManager', () => {
         ),
       });
     });
+
+    it('adds active subjects from day totals only, not hour totals', async () => {
+      repository.streamHourTotals.mockReturnValue(
+        rows([{ subject: 'user-1', hour: '2026-11-05T13:00:00Z', usage: 4 }])
+      );
+
+      await manager.refillMeter(meter, null, NOW);
+
+      expect(countersManager.writeCounterTotals).toHaveBeenCalledWith(
+        [
+          {
+            key: 'usage-hours:["vpn","chat","user-1","2026-11-05"]',
+            field: 'h13',
+            amount: 4,
+          },
+        ],
+        [
+          {
+            key: 'usage-hours:["vpn","chat","user-1","2026-11-05"]',
+            expireAtSeconds: hourCountersExpireAt(
+              new Date('2026-11-05T13:00:00.000Z'),
+              SLIDING_DURATION_MS
+            ),
+          },
+        ],
+        []
+      );
+    });
   });
 
   describe('refillMeter for a session meter', () => {
@@ -239,7 +322,80 @@ describe('UsageRefillManager', () => {
         to: new Date('2026-11-05T13:42:00.000Z'),
         touchedSince: null,
       });
-      expect(repository.streamDayTotals).not.toHaveBeenCalled();
+    });
+
+    it('reads day totals from the start of yesterday to just past now', async () => {
+      await manager.refillMeter(meter, null, NOW);
+
+      expect(repository.streamDayTotals).toHaveBeenCalledWith({
+        clientId: 'vpn',
+        slug: 'chat',
+        from: new Date('2026-11-04T00:00:00.000Z'),
+        to: new Date('2026-11-05T13:42:00.000Z'),
+        touchedSince: null,
+      });
+      expect(repository.streamHourTotals).not.toHaveBeenCalled();
+    });
+
+    it("adds every subject of a day total in the batch to that day's active subjects", async () => {
+      repository.streamDayTotals.mockReturnValue(
+        rows([
+          { subject: 'user-1', day: '2026-11-05', usage: 2 },
+          { subject: 'user-2', day: '2026-11-05', usage: 3 },
+        ])
+      );
+
+      await manager.refillMeter(meter, null, NOW);
+
+      expect(countersManager.writeActiveSubjects).toHaveBeenCalledWith([
+        {
+          key: 'active-subjects:["vpn","chat","2026-11-05"]',
+          subjects: ['user-1', 'user-2'],
+          expireAtSeconds: activeSubjectsExpireAt(
+            new Date('2026-11-05T00:00:00.000Z')
+          ),
+        },
+      ]);
+    });
+
+    it("keeps each day's active subjects under that day's key", async () => {
+      repository.streamDayTotals.mockReturnValue(
+        rows([
+          { subject: 'user-1', day: '2026-11-04', usage: 1 },
+          { subject: 'user-1', day: '2026-11-05', usage: 2 },
+        ])
+      );
+
+      await manager.refillMeter(meter, null, NOW);
+
+      const [[activeSubjects]] = countersManager.writeActiveSubjects.mock.calls;
+      expect(activeSubjects.map((write) => write.key)).toEqual([
+        'active-subjects:["vpn","chat","2026-11-04"]',
+        'active-subjects:["vpn","chat","2026-11-05"]',
+      ]);
+    });
+
+    it('writes no day counters', async () => {
+      repository.streamDayTotals.mockReturnValue(
+        rows([{ subject: 'user-1', day: '2026-11-05', usage: 2 }])
+      );
+
+      await manager.refillMeter(meter, null, NOW);
+
+      expect(countersManager.writeCounterTotals).not.toHaveBeenCalled();
+    });
+
+    it('rethrows when writing active subjects fails', async () => {
+      repository.streamDayTotals.mockReturnValue(
+        rows([{ subject: 'user-1', day: '2026-11-05', usage: 2 }])
+      );
+      countersManager.writeActiveSubjects.mockRejectedValue(
+        new UsageCountersError('writeActiveSubjects', new Error('OOM'))
+      );
+
+      await expect(manager.refillMeter(meter, null, NOW)).rejects.toThrow(
+        UsageCountersError
+      );
     });
 
     it('sets each open session with an expiry one hour after it ends', async () => {

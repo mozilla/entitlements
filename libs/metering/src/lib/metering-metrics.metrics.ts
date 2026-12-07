@@ -15,6 +15,7 @@ export class MetricsReportMetrics {
   readonly duration;
   readonly allDuration;
   readonly meterLimit;
+  readonly activeSubjectsToday;
   readonly notifiedSubjects;
 
   constructor(@Inject(PrometheusRegistry) registry: Registry) {
@@ -41,6 +42,12 @@ export class MetricsReportMetrics {
       'Configured meter limit',
       ['client_id', 'slug', 'unit']
     );
+    this.activeSubjectsToday = gauge(
+      registry,
+      'metering_active_subjects_today',
+      'Estimated subjects with usage since midnight UTC',
+      ['client_id', 'slug']
+    );
     this.notifiedSubjects = gauge(
       registry,
       'metering_notified_subjects',
@@ -52,11 +59,15 @@ export class MetricsReportMetrics {
   readonly series = new RunSeries();
 
   pruneGauges(keep: (labels: LabelValues<string>) => boolean): Promise<void> {
-    return this.series.prune([this.meterLimit, this.notifiedSubjects], keep);
+    return this.series.prune(
+      [this.meterLimit, this.activeSubjectsToday, this.notifiedSubjects],
+      keep
+    );
   }
 
   resetGauges(): void {
     this.meterLimit.reset();
+    this.activeSubjectsToday.reset();
     this.notifiedSubjects.reset();
   }
 }
