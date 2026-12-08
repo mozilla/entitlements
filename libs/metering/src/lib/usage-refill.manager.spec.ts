@@ -89,6 +89,51 @@ describe('UsageRefillManager', () => {
     manager = moduleRef.get(UsageRefillManager);
   });
 
+  describe('refillMeter for an anchored meter', () => {
+    const ANCHORED: MeteringWindow = { kind: 'anchored' };
+    const meter = { clientId: 'vpn', slug: 'chat', window: ANCHORED };
+
+    it('reads day totals from one month before today, the earliest any subject’s window can start', async () => {
+      await manager.refillMeter(meter, null, NOW);
+
+      expect(repository.streamDayTotals).toHaveBeenCalledWith({
+        clientId: 'vpn',
+        slug: 'chat',
+        from: new Date('2026-10-05T00:00:00.000Z'),
+        to: new Date('2026-11-05T13:42:00.000Z'),
+        touchedSince: null,
+      });
+      expect(repository.streamHourTotals).not.toHaveBeenCalled();
+    });
+
+    it('expires each day total with the anchored retention', async () => {
+      repository.streamDayTotals.mockReturnValue(
+        rows([{ subject: 'user-1', day: '2026-10-20', usage: 12 }])
+      );
+
+      await manager.refillMeter(meter, null, NOW);
+
+      expect(countersManager.writeCounterTotals).toHaveBeenCalledWith(
+        [
+          {
+            key: 'usage-days:["vpn","chat","user-1","2026-10"]',
+            field: 'd20',
+            amount: 12,
+          },
+        ],
+        [
+          {
+            key: 'usage-days:["vpn","chat","user-1","2026-10"]',
+            expireAtSeconds: dayCountersExpireAt(
+              new Date('2026-10-20T00:00:00.000Z'),
+              ANCHORED
+            ),
+          },
+        ]
+      );
+    });
+  });
+
   describe('refillMeter for a calendar meter', () => {
     const meter = { clientId: 'vpn', slug: 'chat', window: MONTHLY };
 

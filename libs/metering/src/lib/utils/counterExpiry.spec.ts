@@ -26,6 +26,14 @@ describe('counterExpiry', () => {
       ).toBe(seconds('2026-12-09T00:00:00.000Z'));
     });
 
+    it('keeps an anchored month hash 32 days past the month end, for windows that start late in the month', () => {
+      expect(
+        dayCountersExpireAt(new Date('2026-11-05T13:00:00.000Z'), {
+          kind: 'anchored',
+        })
+      ).toBe(seconds('2027-01-02T00:00:00.000Z'));
+    });
+
     it('keeps a sliding month hash for the window duration plus a day past the month end', () => {
       expect(
         dayCountersExpireAt(new Date('2026-11-05T13:00:00.000Z'), {

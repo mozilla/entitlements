@@ -261,6 +261,62 @@ describe('UsageCountersManager', () => {
       });
     });
 
+    describe('anchored windows', () => {
+      const ANCHOR = new Date('2026-10-20T00:00:00.000Z');
+
+      it('sums the day fields of the window the anchor puts now in, across both months', async () => {
+        replyWith([
+          [null, POPULATED],
+          [null, ['3', null]],
+          [null, [null, '4']],
+        ]);
+
+        await expect(
+          manager.findWindowUsage(KEY, { kind: 'anchored' }, NOW, ANCHOR)
+        ).resolves.toEqual({
+          usage: 7,
+          windowStart: new Date('2026-10-20T00:00:00.000Z'),
+          windowEnd: new Date('2026-11-20T00:00:00.000Z'),
+        });
+      });
+
+      it('reads the days from the anchor day of last month up to the day before it this month', async () => {
+        replyWith([
+          [null, POPULATED],
+          [null, []],
+          [null, []],
+        ]);
+
+        await manager.findWindowUsage(KEY, { kind: 'anchored' }, NOW, ANCHOR);
+
+        expect(commands[1].args.slice(0, 3)).toEqual([
+          'usage-days:["vpn","chat","user-1","2026-10"]',
+          'd20',
+          'd21',
+        ]);
+        expect(commands[1].args).toHaveLength(13);
+        expect(commands[2].args[0]).toBe(
+          'usage-days:["vpn","chat","user-1","2026-11"]'
+        );
+        expect(commands[2].args).toHaveLength(20);
+      });
+
+      it('sums the calendar month for a subject without an anchor', async () => {
+        replyWith([
+          [null, POPULATED],
+          [null, ['5']],
+        ]);
+
+        await expect(
+          manager.findWindowUsage(KEY, { kind: 'anchored' }, NOW)
+        ).resolves.toEqual({
+          usage: 5,
+          windowStart: new Date('2026-11-01T00:00:00.000Z'),
+          windowEnd: new Date('2026-12-01T00:00:00.000Z'),
+        });
+      });
+    });
+
     it('wraps a Redis failure in UsageCountersError', async () => {
       redis.pipeline.mockReturnValueOnce(
         rejectingRedisPipeline(new Error('timeout'))

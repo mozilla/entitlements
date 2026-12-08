@@ -78,16 +78,16 @@ export const usageQueryParamsSchema = z.object({
 export type UsageQueryParams = z.infer<typeof usageQueryParamsSchema>;
 
 export const usageQueryResponseSchema = z.object({
-  usage: z.number().describe('Current usage amount within the billing window'),
+  usage: z.number().describe('Usage amount within the current window'),
   limit: z
     .number()
     .describe(
-      'Effective usage limit for the current plan, including any active grants'
+      'Effective usage limit for the meter, including any active grants'
     ),
   grantedAmount: z
     .number()
     .describe(
-      'Additional usage granted on top of the plan limit within the current window'
+      'Additional usage granted on top of the meter limit within the current window'
     ),
   unit: z.string().describe('Unit of measurement (e.g. "requests", "gb")'),
   windowStart: z.iso
@@ -96,6 +96,12 @@ export const usageQueryResponseSchema = z.object({
   windowEnd: z.iso
     .datetime({ offset: true })
     .describe('ISO 8601 end of the current metering window'),
+  anchorDate: z.iso
+    .date()
+    .nullable()
+    .describe(
+      'UTC date (YYYY-MM-DD) the subject’s anchored window rolls over on. Null when the meter is not anchored or the subject has no anchor, in which case an anchored window is the calendar month'
+    ),
 });
 
 export type UsageQueryResponse = z.infer<typeof usageQueryResponseSchema>;

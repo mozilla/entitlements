@@ -4,6 +4,7 @@
 
 import { Test } from '@nestjs/testing';
 
+import { SUBJECT_CHUNK_SIZE } from './metering.constants';
 import { ClickHouseError } from './metering.error';
 import { SweepCandidateFactory } from './metering.factories';
 import { MeteringSweepManager } from './metering-sweep.manager';
@@ -18,6 +19,7 @@ describe('MeteringSweepManager', () => {
       | 'findActiveMeters'
       | 'findSweptMeters'
       | 'findWindowCandidates'
+      | 'findAnchoredCandidates'
       | 'findSessionCandidates'
       | 'findLastNotifications'
       | 'findSessionStarts'
@@ -47,6 +49,7 @@ describe('MeteringSweepManager', () => {
       findActiveMeters: jest.fn().mockResolvedValue([]),
       findSweptMeters: jest.fn().mockResolvedValue([]),
       findWindowCandidates: jest.fn().mockResolvedValue([]),
+      findAnchoredCandidates: jest.fn().mockResolvedValue([]),
       findSessionCandidates: jest.fn().mockResolvedValue([]),
       findLastNotifications: jest.fn().mockResolvedValue([]),
       findSessionStarts: jest.fn().mockResolvedValue([]),
@@ -90,6 +93,65 @@ describe('MeteringSweepManager', () => {
 
       await expect(
         manager.findWindowCandidates(candidateParams)
+      ).rejects.toThrow(ClickHouseError);
+    });
+  });
+
+  describe('findAnchoredCandidates', () => {
+    function windowFor(subject: string) {
+      return {
+        subject,
+        windowStart: new Date('2026-05-10T00:00:00.000Z'),
+        windowEnd: new Date('2026-06-10T00:00:00.000Z'),
+      };
+    }
+
+    const anchoredParams = {
+      ...scope,
+      windows: [windowFor('user-1')],
+      earliestWindowStart: new Date('2026-04-15T00:00:00.000Z'),
+      minUsage: 80,
+    };
+
+    it('returns the candidates from the repository', async () => {
+      meteringSweepRepository.findAnchoredCandidates.mockResolvedValue([
+        { subject: 'user-1', usage: 90 },
+      ]);
+
+      await expect(
+        manager.findAnchoredCandidates(anchoredParams)
+      ).resolves.toEqual([{ subject: 'user-1', usage: 90 }]);
+    });
+
+    it('queries the windows in chunks and returns every chunk’s candidates', async () => {
+      const windows = Array.from(
+        { length: SUBJECT_CHUNK_SIZE + 1 },
+        (_, index) => windowFor(`user-${index}`)
+      );
+      meteringSweepRepository.findAnchoredCandidates
+        .mockResolvedValueOnce([{ subject: 'user-0', usage: 90 }])
+        .mockResolvedValueOnce([
+          { subject: `user-${SUBJECT_CHUNK_SIZE}`, usage: 95 },
+        ]);
+
+      await expect(
+        manager.findAnchoredCandidates({ ...anchoredParams, windows })
+      ).resolves.toEqual([
+        { subject: 'user-0', usage: 90 },
+        { subject: `user-${SUBJECT_CHUNK_SIZE}`, usage: 95 },
+      ]);
+      expect(
+        meteringSweepRepository.findAnchoredCandidates
+      ).toHaveBeenCalledTimes(2);
+    });
+
+    it('propagates a repository failure', async () => {
+      meteringSweepRepository.findAnchoredCandidates.mockRejectedValue(
+        new ClickHouseError('query', new Error('timeout'))
+      );
+
+      await expect(
+        manager.findAnchoredCandidates(anchoredParams)
       ).rejects.toThrow(ClickHouseError);
     });
   });

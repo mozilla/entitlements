@@ -100,7 +100,8 @@ export class UsageCountersManager implements OnApplicationShutdown {
   async findWindowUsage(
     key: MeterSubjectKey,
     window: MeteringWindow,
-    now: Date
+    now: Date,
+    anchorDate?: Date
   ): Promise<WindowUsage | undefined> {
     const pipeline = this.redis.pipeline();
     pipeline.get(REDIS_FULLY_POPULATED_KEY);
@@ -124,7 +125,7 @@ export class UsageCountersManager implements OnApplicationShutdown {
       };
     }
 
-    const bounds = resolveWindow(window, now);
+    const bounds = resolveWindow(window, now, anchorDate);
     const reads = counterReadsForBuckets(
       key,
       splitIntoBuckets(bounds.windowStart, bounds.windowEnd)

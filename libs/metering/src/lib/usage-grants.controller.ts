@@ -73,8 +73,7 @@ export class UsageGrantsController {
     status: 400,
     description:
       'Invalid request body — one or more fields failed validation, or a ' +
-      'currentWindow lifetime was requested on a non-calendar (sliding or ' +
-      'session) meter',
+      'currentWindow lifetime was requested on a sliding or session meter',
   })
   @ApiResponse({
     status: 401,
@@ -83,6 +82,11 @@ export class UsageGrantsController {
   @ApiResponse({
     status: 404,
     description: 'The meter slug is not configured',
+  })
+  @ApiResponse({
+    status: 503,
+    description:
+      'The subject’s window anchor could not be read for a currentWindow grant on an anchored meter, retry with backoff',
   })
   @ApiResponse({
     status: 500,

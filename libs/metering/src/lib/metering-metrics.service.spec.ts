@@ -172,6 +172,29 @@ describe('MeteringMetricsService', () => {
       );
     });
 
+    it('counts the notifications sent since UTC midnight one month ago for an anchored meter', async () => {
+      meteringConfigurationManager.getMeterResultUtil.mockResolvedValue(
+        utilFor(
+          meter({
+            windowKind: 'anchored',
+            windowPeriod: null,
+            windowDurationMinutes: null,
+          })
+        )
+      );
+
+      await service.report(params, NOW);
+
+      expect(
+        meteringMetricsManager.findNotifiedSubjectCounts
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          from: new Date('2026-04-15T00:00:00.000Z'),
+          to: NOW,
+        })
+      );
+    });
+
     it('leaves out a zero threshold', async () => {
       meteringConfigurationManager.getMeterResultUtil.mockResolvedValue(
         utilFor(meter({ notificationThresholds: '0, 80' }))

@@ -158,7 +158,11 @@ describe('usage counters written at ingest and read by the API, against a real R
 
     const result = await countersManager.findWindowUsage(KEY, window, now);
 
-    expect(result).toEqual({ usage: 6, windowStart, windowEnd });
+    expect(result).toEqual({
+      usage: 6,
+      windowStart,
+      windowEnd,
+    });
   });
 
   it('counts a session from its first event', async () => {

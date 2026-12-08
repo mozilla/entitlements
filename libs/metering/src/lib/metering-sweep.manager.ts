@@ -9,6 +9,7 @@ import { SUBJECT_CHUNK_SIZE } from './metering.constants';
 import type {
   AdvanceWatermarkParams,
   FindActiveMetersParams,
+  FindAnchoredCandidatesParams,
   FindNewSessionStartsParams,
   FindSessionCandidatesParams,
   FindSessionUsageParams,
@@ -43,6 +44,21 @@ export class MeteringSweepManager {
     params: FindWindowCandidatesParams
   ): Promise<SweepCandidate[]> {
     return this.meteringSweepRepository.findWindowCandidates(params);
+  }
+
+  async findAnchoredCandidates(
+    params: FindAnchoredCandidatesParams
+  ): Promise<SweepCandidate[]> {
+    const candidates: SweepCandidate[] = [];
+    for (const windows of chunk(params.windows, SUBJECT_CHUNK_SIZE)) {
+      candidates.push(
+        ...(await this.meteringSweepRepository.findAnchoredCandidates({
+          ...params,
+          windows,
+        }))
+      );
+    }
+    return candidates;
   }
 
   async findSessionCandidates(

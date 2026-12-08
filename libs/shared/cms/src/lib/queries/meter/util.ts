@@ -37,6 +37,8 @@ function toMeteringWindow(meter: StrapiMeterRaw): MeteringWindow {
         );
       }
       return { kind: 'calendar', period: meter.windowPeriod };
+    case 'anchored':
+      return { kind: 'anchored' };
     case 'sliding':
     case 'session':
       if (!meter.windowDurationMinutes || meter.windowDurationMinutes <= 0) {

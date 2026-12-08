@@ -87,6 +87,15 @@ describe('toStrapiMeter', () => {
     });
   });
 
+  it('maps an anchored meter without a period or duration', () => {
+    const meter = StrapiMeterRawFactory({
+      windowKind: 'anchored',
+      windowPeriod: null,
+      windowDurationMinutes: null,
+    });
+    expect(toStrapiMeter(meter).window).toEqual({ kind: 'anchored' });
+  });
+
   it('rejects a calendar meter without a period', () => {
     const meter = StrapiMeterRawFactory({
       windowKind: 'calendar',

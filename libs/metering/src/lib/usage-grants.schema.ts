@@ -22,7 +22,8 @@ export const usageGrantLifetimeSchema = z
     }),
   ])
   .describe(
-    'When the grant stops applying: unending, the end of the meter’s current window, or an explicit expiry'
+    'When the grant stops applying: unending, the end of the meter’s current window, or an explicit expiry. ' +
+      'On an anchored meter, the current window is the one the subject’s anchor puts now in when the grant is created, and a later anchor change does not move the expiry'
   );
 
 export type UsageGrantLifetime = z.infer<typeof usageGrantLifetimeSchema>;

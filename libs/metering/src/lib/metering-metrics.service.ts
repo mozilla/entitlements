@@ -24,7 +24,7 @@ import type {
 } from './metering.types';
 import { MeteringMetricsManager } from './metering-metrics.manager';
 import { MeteringSweepManager } from './metering-sweep.manager';
-import { resolveWindow } from './utils/resolveWindow';
+import { earliestWindowStart } from './utils/resolveWindow';
 
 const meterId = (
   clientId: string | number | undefined,
@@ -125,7 +125,7 @@ export class MeteringMetricsService {
     const notifiedSubjectCounts =
       await this.meteringMetricsManager.findNotifiedSubjectCounts({
         ...params,
-        from: this.currentWindowStart(meter, now),
+        from: earliestWindowStart(meter.window, now),
         to: now,
         thresholds: this.notifiedThresholds(meterResult, meter),
       });
@@ -144,13 +144,6 @@ export class MeteringMetricsService {
     return meterResult
       .getNotificationThresholds()
       .filter((threshold) => threshold > 0);
-  }
-
-  private currentWindowStart(meter: StrapiMeter, now: Date): Date {
-    if (meter.window.kind === 'session') {
-      return new Date(now.getTime() - meter.window.durationMs);
-    }
-    return resolveWindow(meter.window, now).windowStart;
   }
 
   private sendGauges(
