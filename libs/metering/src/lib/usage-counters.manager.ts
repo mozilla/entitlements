@@ -15,12 +15,14 @@ import type {
   CounterExpiry,
   CounterIncrement,
   CounterWrites,
+  DedupeKeyState,
   DedupeKeys,
   DedupeStatus,
   MeterKey,
   MeterSubjectKey,
   MeteringRedis,
   MeteringRedisPipeline,
+  SessionState,
   WindowUsage,
 } from './metering.types';
 import { execRedisPipeline } from './utils/execRedisPipeline';
@@ -77,17 +79,6 @@ export interface PopulationState {
   fullyPopulated: boolean;
   runId: string | null;
   checkedAt: Date | null;
-}
-
-export interface SessionState extends MeterSubjectKey {
-  sessionStart: Date;
-  usage: number;
-  expireAtSeconds: number;
-}
-
-export interface DedupeKeyState {
-  key: string;
-  ttlSeconds: number;
 }
 
 @Injectable()
