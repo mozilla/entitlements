@@ -13,8 +13,9 @@ import {
   Min,
 } from 'class-validator';
 
+import { stringToBoolean } from '@entitlements/shared/config';
+
 import { MIN_DEDUPE_TTL_SECONDS } from './metering.constants';
-import { stringToBoolean } from './utils/stringToBoolean';
 
 export class MeteringRedisConfig {
   @IsString()

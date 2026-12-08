@@ -37,8 +37,15 @@
       ],
       "@entitlements/shared/cms": ["./libs/shared/cms/src/index.ts"],
       "@entitlements/shared/cms/testing": ["./libs/shared/cms/src/testing.ts"],
+      "@entitlements/shared/config": ["./libs/shared/config/src/index.ts"],
       "@entitlements/shared/db/firestore": [
         "./libs/shared/db/firestore/src/index.ts"
+      ],
+      "@entitlements/shared/db/postgres": [
+        "./libs/shared/db/postgres/src/index.ts"
+      ],
+      "@entitlements/shared/db/postgres/testing": [
+        "./libs/shared/db/postgres/src/testing.ts"
       ],
       "@entitlements/shared/db/type-cacheable": [
         "./libs/shared/db/type-cacheable/src/index.ts"

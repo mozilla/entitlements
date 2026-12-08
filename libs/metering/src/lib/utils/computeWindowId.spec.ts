@@ -25,6 +25,15 @@ describe('computeWindowId', () => {
     ).toBe('session:2026-05-07T13:00:00.000Z');
   });
 
+  it('identifies an anchored window by its start', () => {
+    expect(
+      computeWindowId(
+        { kind: 'anchored' },
+        new Date('2026-05-10T00:00:00.000Z')
+      )
+    ).toBe('anchored:2026-05-10T00:00:00.000Z');
+  });
+
   it('returns null for a sliding window, which has no stable identity', () => {
     expect(
       computeWindowId(

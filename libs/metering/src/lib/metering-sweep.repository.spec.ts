@@ -368,6 +368,78 @@ describe('MeteringSweepRepository', () => {
     });
   });
 
+  describe('findAnchoredCandidates', () => {
+    const params = {
+      ...scope,
+      windows: [
+        {
+          subject: 'user-1',
+          windowStart: new Date('2026-05-10T00:00:00.000Z'),
+          windowEnd: new Date('2026-06-10T00:00:00.000Z'),
+        },
+        {
+          subject: "o'brien",
+          windowStart: new Date('2026-05-01T00:00:00.000Z'),
+          windowEnd: new Date('2026-06-01T00:00:00.000Z'),
+        },
+      ],
+      earliestWindowStart: new Date('2026-04-15T00:00:00.000Z'),
+      minUsage: 80,
+    };
+
+    it('binds each subject’s window as parallel arrays', async () => {
+      clickHouseClient.query.mockResolvedValue([]);
+
+      await repository.findAnchoredCandidates(params);
+
+      expect(clickHouseClient.query).toHaveBeenCalledWith(
+        expect.objectContaining({
+          params: {
+            clientId: 'vpn',
+            slug: 'tokens',
+            subjects: "['user-1','o\\'brien']",
+            windowStarts:
+              "['2026-05-10 00:00:00.000','2026-05-01 00:00:00.000']",
+            windowEnds: "['2026-06-10 00:00:00.000','2026-06-01 00:00:00.000']",
+            earliestWindowStart: '2026-04-15 00:00:00.000',
+            minUsage: 80,
+          },
+        })
+      );
+    });
+
+    it('sums the events inside each subject’s window', async () => {
+      clickHouseClient.query.mockResolvedValue([]);
+
+      await repository.findAnchoredCandidates(params);
+
+      const { sql } = clickHouseClient.query.mock.calls[0][0];
+      expect(sql).toContain(`FROM ${EVENTS_TABLE} AS e`);
+      expect(sql).toContain('e.event_time >= w.window_start');
+      expect(sql).toContain('e.event_time < w.window_end');
+    });
+
+    it('returns the candidate rows', async () => {
+      clickHouseClient.query.mockResolvedValue([
+        { subject: 'user-1', usage: 90 },
+      ]);
+
+      await expect(repository.findAnchoredCandidates(params)).resolves.toEqual([
+        { subject: 'user-1', usage: 90 },
+      ]);
+    });
+
+    it('propagates a ClickHouse failure', async () => {
+      clickHouseClient.query.mockRejectedValue(
+        new ClickHouseError('query', new Error('timeout'))
+      );
+
+      await expect(repository.findAnchoredCandidates(params)).rejects.toThrow(
+        ClickHouseError
+      );
+    });
+  });
+
   describe('findActiveMeters', () => {
     const params = { ingestedSince: new Date('2026-05-14T12:00:00.000Z') };
 

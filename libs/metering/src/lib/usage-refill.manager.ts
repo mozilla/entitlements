@@ -21,8 +21,9 @@ import {
   hourCountersExpireAt,
   sessionExpireAt,
 } from './utils/counterExpiry';
+import { fromIsoDate } from './utils/fromIsoDate';
 import { dayCountersKey, dedupeKey, hourCountersKey } from './utils/redisKeys';
-import { resolveWindow } from './utils/resolveWindow';
+import { earliestWindowStart } from './utils/resolveWindow';
 import {
   dayField,
   dayOf,
@@ -99,11 +100,10 @@ export class UsageRefillManager {
       };
     }
 
-    const { windowStart } = resolveWindow(window, now);
     const range = {
       clientId: meter.clientId,
       slug: meter.slug,
-      from: startOfUtcDay(windowStart),
+      from: startOfUtcDay(earliestWindowStart(window, now)),
       to: new Date(now.getTime() + MAX_TIMESTAMP_FUTURE_MS),
       touchedSince,
     };
@@ -112,7 +112,7 @@ export class UsageRefillManager {
     );
 
     for await (const row of this.usageRefillRepository.streamDayTotals(range)) {
-      const day = new Date(`${row.day}T00:00:00.000Z`);
+      const day = fromIsoDate(row.day);
       await batch.add({
         key: dayCountersKey({ ...meter, subject: row.subject }, monthOf(day)),
         field: dayField(day),

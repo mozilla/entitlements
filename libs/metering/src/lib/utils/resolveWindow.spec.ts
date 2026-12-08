@@ -2,7 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { isSessionOpen, resolveWindow } from './resolveWindow';
+import type { MeteringWindow } from '@entitlements/shared/cms';
+
+import {
+  earliestWindowStart,
+  isSessionOpen,
+  resolveWindow,
+} from './resolveWindow';
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const FIVE_HOURS_MS = 5 * ONE_HOUR_MS;
@@ -257,5 +263,127 @@ describe('resolveWindow', () => {
     it('is closed when there is no session start', () => {
       expect(isSessionOpen(undefined, FIVE_HOURS_MS, now)).toBe(false);
     });
+  });
+
+  describe('anchored windows', () => {
+    const anchored: MeteringWindow = { kind: 'anchored' };
+
+    it.each([
+      {
+        name: 'rolls over on the anchor day of the current month',
+        anchor: '2026-02-10T00:00:00.000Z',
+        now: '2026-05-15T12:00:00.000Z',
+        start: '2026-05-10T00:00:00.000Z',
+        end: '2026-06-10T00:00:00.000Z',
+      },
+      {
+        name: 'uses the previous month before the anchor day',
+        anchor: '2026-02-20T00:00:00.000Z',
+        now: '2026-05-15T12:00:00.000Z',
+        start: '2026-04-20T00:00:00.000Z',
+        end: '2026-05-20T00:00:00.000Z',
+      },
+      {
+        name: 'starts a new window exactly at the anchor day',
+        anchor: '2026-02-15T00:00:00.000Z',
+        now: '2026-05-15T00:00:00.000Z',
+        start: '2026-05-15T00:00:00.000Z',
+        end: '2026-06-15T00:00:00.000Z',
+      },
+      {
+        name: 'clamps a 31st anchor to the last day of a short month',
+        anchor: '2026-01-31T00:00:00.000Z',
+        now: '2026-03-05T00:00:00.000Z',
+        start: '2026-02-28T00:00:00.000Z',
+        end: '2026-03-31T00:00:00.000Z',
+      },
+      {
+        name: 'returns to the 31st after a short month',
+        anchor: '2026-01-31T00:00:00.000Z',
+        now: '2026-04-02T00:00:00.000Z',
+        start: '2026-03-31T00:00:00.000Z',
+        end: '2026-04-30T00:00:00.000Z',
+      },
+      {
+        name: 'clamps to February 29 in a leap year',
+        anchor: '2028-01-30T00:00:00.000Z',
+        now: '2028-03-01T00:00:00.000Z',
+        start: '2028-02-29T00:00:00.000Z',
+        end: '2028-03-30T00:00:00.000Z',
+      },
+      {
+        name: 'rolls across a year boundary',
+        anchor: '2026-03-18T00:00:00.000Z',
+        now: '2027-01-05T00:00:00.000Z',
+        start: '2026-12-18T00:00:00.000Z',
+        end: '2027-01-18T00:00:00.000Z',
+      },
+      {
+        name: 'contains now when the anchor is in the future',
+        anchor: '2026-08-20T00:00:00.000Z',
+        now: '2026-05-15T12:00:00.000Z',
+        start: '2026-04-20T00:00:00.000Z',
+        end: '2026-05-20T00:00:00.000Z',
+      },
+      {
+        name: 'drops the time of day from the anchor',
+        anchor: '2026-02-10T17:45:00.000Z',
+        now: '2026-05-10T09:00:00.000Z',
+        start: '2026-05-10T00:00:00.000Z',
+        end: '2026-06-10T00:00:00.000Z',
+      },
+    ])('$name', ({ anchor, now, start, end }) => {
+      const { windowStart, windowEnd } = resolveWindow(
+        anchored,
+        new Date(now),
+        new Date(anchor)
+      );
+      expect(windowStart.toISOString()).toBe(start);
+      expect(windowEnd.toISOString()).toBe(end);
+    });
+
+    it('uses the calendar month when the subject has no anchor', () => {
+      const { windowStart, windowEnd } = resolveWindow(
+        anchored,
+        new Date('2026-05-15T12:00:00.000Z')
+      );
+      expect(windowStart.toISOString()).toBe('2026-05-01T00:00:00.000Z');
+      expect(windowEnd.toISOString()).toBe('2026-06-01T00:00:00.000Z');
+    });
+
+    it('does not mutate the anchor argument', () => {
+      const anchor = new Date('2026-02-10T17:45:00.000Z');
+      resolveWindow(anchored, new Date('2026-05-15T12:00:00.000Z'), anchor);
+      expect(anchor.toISOString()).toBe('2026-02-10T17:45:00.000Z');
+    });
+  });
+});
+
+describe('earliestWindowStart', () => {
+  const now = new Date('2026-03-30T10:15:00.000Z');
+
+  it.each<{ name: string; window: MeteringWindow; start: string }>([
+    {
+      name: 'starts a calendar window at its period start',
+      window: { kind: 'calendar', period: 'monthly' },
+      start: '2026-03-01T00:00:00.000Z',
+    },
+    {
+      name: 'starts a sliding window one duration before the end of the current hour',
+      window: { kind: 'sliding', durationMs: FIVE_HOURS_MS },
+      start: '2026-03-30T06:00:00.000Z',
+    },
+    {
+      name: 'starts a session window one duration before now',
+      window: { kind: 'session', durationMs: FIVE_HOURS_MS },
+      start: '2026-03-30T05:15:00.000Z',
+    },
+    {
+      name: 'starts an anchored window one month before today at UTC midnight',
+      window: { kind: 'anchored' },
+      start: '2026-02-28T00:00:00.000Z',
+    },
+  ])('$name', ({ window, start }) => {
+    expect(earliestWindowStart(window, now).toISOString()).toBe(start);
   });
 });

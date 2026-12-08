@@ -10,6 +10,7 @@ import {
 } from '@entitlements/shared/cms';
 
 import { UsageGrantLifetimeNotSupportedError } from './metering.error';
+import type { MeterSubjectKey } from './metering.types';
 import { UsageGrantsManager } from './usage-grants.manager';
 import type { UsageGrantRecord } from './usage-grants.repository';
 import {
@@ -17,6 +18,7 @@ import {
   type UsageGrant,
   type UsageGrantLifetime,
 } from './usage-grants.schema';
+import { WindowAnchorsManager } from './window-anchors.manager';
 import { isUsageGrantActive } from './utils/isUsageGrantActive';
 import { requireMeterBySlug } from './utils/requireMeterBySlug';
 import { resolveWindow } from './utils/resolveWindow';
@@ -31,7 +33,8 @@ export interface CreateUsageGrantParams {
 export class UsageGrantsService {
   constructor(
     private readonly meteringConfigurationManager: MeteringConfigurationManager,
-    private readonly usageGrantsManager: UsageGrantsManager
+    private readonly usageGrantsManager: UsageGrantsManager,
+    private readonly windowAnchorsManager: WindowAnchorsManager
   ) {}
 
   async createGrant(
@@ -43,7 +46,12 @@ export class UsageGrantsService {
       this.meteringConfigurationManager,
       request.slug
     );
-    const expiresAt = this.resolveExpiry(request.lifetime, meter, now);
+    const expiresAt = await this.resolveExpiry(
+      request.lifetime,
+      meter,
+      { clientId: grantedBy, slug: request.slug, subject: request.subject },
+      now
+    );
 
     const record = await this.usageGrantsManager.createGrant({
       subject: request.subject,
@@ -70,25 +78,41 @@ export class UsageGrantsService {
     await this.usageGrantsManager.deleteGrant(id);
   }
 
-  private resolveExpiry(
+  private async resolveExpiry(
     lifetime: UsageGrantLifetime,
     meter: StrapiMeter,
+    key: MeterSubjectKey,
     now: Date
-  ): Date | null {
+  ): Promise<Date | null> {
     switch (lifetime.type) {
       case 'unending':
         return null;
       case 'currentWindow':
-        if (meter.window.kind !== 'calendar') {
-          throw new UsageGrantLifetimeNotSupportedError(
-            meter.slug,
-            lifetime.type,
-            meter.window.kind
-          );
-        }
-        return resolveWindow(meter.window, now).windowEnd;
+        return this.resolveCurrentWindowEnd(meter, key, now);
       case 'expires':
         return new Date(lifetime.expiresAt);
+    }
+  }
+
+  private async resolveCurrentWindowEnd(
+    meter: StrapiMeter,
+    key: MeterSubjectKey,
+    now: Date
+  ): Promise<Date> {
+    switch (meter.window.kind) {
+      case 'calendar':
+        return resolveWindow(meter.window, now).windowEnd;
+      case 'anchored': {
+        const anchor = await this.windowAnchorsManager.findAnchor(key);
+        return resolveWindow(meter.window, now, anchor?.anchorDate).windowEnd;
+      }
+      case 'sliding':
+      case 'session':
+        throw new UsageGrantLifetimeNotSupportedError(
+          meter.slug,
+          'currentWindow',
+          meter.window.kind
+        );
     }
   }
 

@@ -9,10 +9,12 @@ import {
   MeteringConfigurationManager,
   StrapiMeterFactory,
 } from '@entitlements/shared/cms';
+import { PostgresError } from '@entitlements/shared/db/postgres';
 
 import {
   CreateUsageGrantRequestFactory,
   UsageGrantRecordFactory,
+  WindowAnchorRecordFactory,
 } from './metering.factories';
 import {
   MeterNotConfiguredError,
@@ -20,6 +22,7 @@ import {
 } from './metering.error';
 import { UsageGrantsManager } from './usage-grants.manager';
 import { UsageGrantsService } from './usage-grants.service';
+import { WindowAnchorsManager } from './window-anchors.manager';
 
 describe('UsageGrantsService', () => {
   let service: UsageGrantsService;
@@ -28,6 +31,9 @@ describe('UsageGrantsService', () => {
   >;
   let usageGrantsManager: jest.Mocked<
     Pick<UsageGrantsManager, 'createGrant' | 'listGrants' | 'deleteGrant'>
+  >;
+  let windowAnchorsManager: jest.Mocked<
+    Pick<WindowAnchorsManager, 'findAnchor'>
   >;
   const now = new Date('2026-05-15T12:00:00.000Z');
 
@@ -38,6 +44,7 @@ describe('UsageGrantsService', () => {
       listGrants: jest.fn(),
       deleteGrant: jest.fn(),
     };
+    windowAnchorsManager = { findAnchor: jest.fn().mockResolvedValue(null) };
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -47,6 +54,7 @@ describe('UsageGrantsService', () => {
           useValue: meteringConfigurationManager,
         },
         { provide: UsageGrantsManager, useValue: usageGrantsManager },
+        { provide: WindowAnchorsManager, useValue: windowAnchorsManager },
       ],
     }).compile();
 
@@ -121,6 +129,97 @@ describe('UsageGrantsService', () => {
           expiresAt: new Date('2026-06-01T00:00:00.000Z'),
         })
       );
+    });
+
+    describe('a currentWindow lifetime on an anchored meter', () => {
+      const meter = StrapiMeterFactory({
+        slug: 'tokens',
+        window: { kind: 'anchored' },
+      });
+      const request = CreateUsageGrantRequestFactory({
+        slug: 'tokens',
+        subject: 'user-1',
+        lifetime: { type: 'currentWindow' },
+      });
+
+      beforeEach(() => {
+        meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
+        usageGrantsManager.createGrant.mockResolvedValue(
+          UsageGrantRecordFactory()
+        );
+      });
+
+      it('expires at the end of the window the subject’s anchor puts now in', async () => {
+        windowAnchorsManager.findAnchor.mockResolvedValue(
+          WindowAnchorRecordFactory({
+            anchorDate: new Date('2026-02-10T00:00:00.000Z'),
+          })
+        );
+
+        await service.createGrant({ request, grantedBy: 'rp-1' }, now);
+
+        expect(usageGrantsManager.createGrant).toHaveBeenCalledWith(
+          expect.objectContaining({
+            expiresAt: new Date('2026-06-10T00:00:00.000Z'),
+          })
+        );
+      });
+
+      it('expires at the end of the calendar month when the subject has no anchor', async () => {
+        await service.createGrant({ request, grantedBy: 'rp-1' }, now);
+
+        expect(usageGrantsManager.createGrant).toHaveBeenCalledWith(
+          expect.objectContaining({
+            expiresAt: new Date('2026-06-01T00:00:00.000Z'),
+          })
+        );
+      });
+
+      it('reads the anchor that the granting client set for the subject', async () => {
+        await service.createGrant({ request, grantedBy: 'rp-1' }, now);
+
+        expect(windowAnchorsManager.findAnchor).toHaveBeenCalledWith({
+          clientId: 'rp-1',
+          slug: 'tokens',
+          subject: 'user-1',
+        });
+      });
+
+      it('creates nothing when the anchor cannot be read', async () => {
+        windowAnchorsManager.findAnchor.mockRejectedValue(
+          new PostgresError('findAnchors', new Error('timeout'))
+        );
+
+        await expect(
+          service.createGrant({ request, grantedBy: 'rp-1' }, now)
+        ).rejects.toThrow(PostgresError);
+        expect(usageGrantsManager.createGrant).not.toHaveBeenCalled();
+      });
+    });
+
+    it('does not read an anchor for a calendar meter', async () => {
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+        StrapiMeterFactory({
+          slug: 'tokens',
+          window: { kind: 'calendar', period: 'monthly' },
+        })
+      );
+      usageGrantsManager.createGrant.mockResolvedValue(
+        UsageGrantRecordFactory()
+      );
+
+      await service.createGrant(
+        {
+          request: CreateUsageGrantRequestFactory({
+            slug: 'tokens',
+            lifetime: { type: 'currentWindow' },
+          }),
+          grantedBy: 'rp-1',
+        },
+        now
+      );
+
+      expect(windowAnchorsManager.findAnchor).not.toHaveBeenCalled();
     });
 
     it.each(['sliding', 'session'] as const)(

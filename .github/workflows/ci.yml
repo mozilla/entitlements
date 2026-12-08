@@ -59,6 +59,20 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: entitlements
+          POSTGRES_PASSWORD: local_entitlements_dev
+          POSTGRES_DB: entitlements
+          TZ: UTC
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U entitlements -d entitlements"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     env:
       CLICKHOUSE_INTEGRATION_TESTS: 'true'
     steps:
@@ -67,6 +81,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: node libs/metering/migrations/clickhouse/migrate.mjs
+      - run: node libs/shared/db/postgres/migrations/migrate.mjs
+        env:
+          POSTGRES_CONFIG__DATABASE: entitlements_test
+          POSTGRES_MIGRATE_CREATE_DATABASE: 'true'
       - run: pnpm nx run-many -t test-integration
 
   docker:

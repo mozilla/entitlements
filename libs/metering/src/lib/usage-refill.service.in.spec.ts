@@ -16,6 +16,7 @@ import { StatsDService } from '@entitlements/shared/metrics/statsd';
 import { PrometheusRegistry } from '@entitlements/shared/metrics/prometheus';
 
 import {
+  DAY_MS,
   integrationClickHouseClient,
   truncateMeteringTables,
 } from '../testing';
@@ -45,6 +46,7 @@ import { UsageRefillService } from './usage-refill.service';
 import { hashEventId } from './utils/hashEventId';
 import { dedupeKey } from './utils/redisKeys';
 import { resolveWindow } from './utils/resolveWindow';
+import { startOfUtcDay } from './utils/usageBuckets';
 
 const REDIS_HOST = process.env['REDIS_TEST_HOST'] ?? 'localhost';
 const REDIS_PORT = Number(process.env['REDIS_TEST_PORT'] ?? 6379);
@@ -58,6 +60,7 @@ const WINDOWS: Record<string, MeteringWindow> = {
   monthly: { kind: 'calendar', period: 'monthly' },
   sliding: { kind: 'sliding', durationMs: 3 * 60 * 60 * 1000 },
   session: { kind: 'session', durationMs: SESSION_DURATION_MS },
+  anchored: { kind: 'anchored' },
 };
 
 const describeIntegration =
@@ -89,8 +92,15 @@ describeIntegration(
       };
     }
 
-    async function usageInClickHouse(slug: string): Promise<number> {
-      const { windowStart, windowEnd } = resolveWindow(WINDOWS[slug], now);
+    async function usageInClickHouse(
+      slug: string,
+      anchorDate?: Date
+    ): Promise<number> {
+      const { windowStart, windowEnd } = resolveWindow(
+        WINDOWS[slug],
+        now,
+        anchorDate
+      );
       return events.sumUsage({
         clientId: CLIENT_ID,
         slug,
@@ -100,11 +110,15 @@ describeIntegration(
       });
     }
 
-    async function usageInRedis(slug: string): Promise<number | undefined> {
+    async function usageInRedis(
+      slug: string,
+      anchorDate?: Date
+    ): Promise<number | undefined> {
       const counted = await countersManager.findWindowUsage(
         { clientId: CLIENT_ID, slug, subject: 'user-1' },
         WINDOWS[slug],
-        now
+        now,
+        anchorDate
       );
       return counted?.usage;
     }
@@ -196,6 +210,9 @@ describeIntegration(
           event('m2', 'monthly', 7, -10 * MINUTE_MS),
           event('s1', 'sliding', 3, -90 * MINUTE_MS),
           event('s2', 'sliding', 4, -5 * MINUTE_MS),
+          event('a1', 'anchored', 100, -12 * DAY_MS),
+          event('a2', 'anchored', 4, -5 * DAY_MS),
+          event('a3', 'anchored', 6, -10 * MINUTE_MS),
         ]);
       });
 
@@ -210,6 +227,24 @@ describeIntegration(
           await usageInClickHouse('monthly')
         );
         await expect(usageInRedis('monthly')).resolves.toBe(12);
+      });
+
+      it('serves the same anchored usage from Redis as ClickHouse sums', async () => {
+        const anchorDate = startOfUtcDay(new Date(now.getTime() - 10 * DAY_MS));
+        await service.refillIfNeeded(now);
+
+        await expect(usageInRedis('anchored', anchorDate)).resolves.toBe(
+          await usageInClickHouse('anchored', anchorDate)
+        );
+        await expect(usageInRedis('anchored', anchorDate)).resolves.toBe(10);
+      });
+
+      it('serves the same calendar-month usage from Redis as ClickHouse sums for a subject without an anchor', async () => {
+        await service.refillIfNeeded(now);
+
+        await expect(usageInRedis('anchored')).resolves.toBe(
+          await usageInClickHouse('anchored')
+        );
       });
 
       it('serves the same sliding usage from Redis as ClickHouse sums', async () => {

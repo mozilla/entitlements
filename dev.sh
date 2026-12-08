@@ -4,7 +4,7 @@ set -e
 
 COMPOSE_FILE="./docker-compose-development.yaml"
 APP_SERVICES="api metering-subscriber metering-sweep metering-metrics"
-INFRA_SERVICES="clickhouse redis firebase"
+INFRA_SERVICES="clickhouse redis firebase postgres"
 
 case "${1:-}" in
   logs)
@@ -27,11 +27,12 @@ case "${1:-}" in
     ;;
 
   infra)
-    docker compose -f "$COMPOSE_FILE" up -d clickhouse-migrate $INFRA_SERVICES
+    docker compose -f "$COMPOSE_FILE" up -d clickhouse-migrate postgres-migrate $INFRA_SERVICES
     ;;
 
   migrate)
     docker compose -f "$COMPOSE_FILE" run --rm clickhouse-migrate
+    docker compose -f "$COMPOSE_FILE" run --rm postgres-migrate
     ;;
 
   cms-codegen)
@@ -66,10 +67,10 @@ case "${1:-}" in
     echo "Commands:"
     echo "  logs <args>       - Show logs for a service or services"
     echo "  logs-apps         - Follow logs for the api, subscriber, sweep, and metrics job"
-    echo "  logs-infra        - Follow logs for ClickHouse, Redis, and the Firebase emulators"
+    echo "  logs-infra        - Follow logs for ClickHouse, Postgres, Redis, and the Firebase emulators"
     echo "  up                - Build the dev image and start everything"
-    echo "  infra             - Start only infrastructure and run ClickHouse migrations"
-    echo "  migrate           - Run ClickHouse migrations"
+    echo "  infra             - Start only infrastructure and run ClickHouse and Postgres migrations"
+    echo "  migrate           - Run ClickHouse and Postgres migrations"
     echo "  cms-codegen       - Regenerate Strapi GraphQL types using STRAPI_* settings from dev.env/dev.local.env"
     echo "  down              - Stop and remove containers"
     echo "  stop              - Stop containers"

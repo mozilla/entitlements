@@ -165,6 +165,7 @@ export interface FindActiveMetersParams {
 export interface SweepCandidate {
   subject: string;
   usage: number;
+  anchorDate?: Date;
 }
 
 export interface FindWindowCandidatesParams extends MeterKey {
@@ -174,6 +175,23 @@ export interface FindWindowCandidatesParams extends MeterKey {
   ingestedUntil: Date;
   eventTimeFloor: Date;
   minUsage: number;
+}
+
+export interface SubjectWindow {
+  subject: string;
+  windowStart: Date;
+  windowEnd: Date;
+}
+
+export interface FindAnchoredCandidatesParams extends MeterKey {
+  windows: SubjectWindow[];
+  earliestWindowStart: Date;
+  minUsage: number;
+}
+
+export interface WindowAnchorRecord extends MeterSubjectKey {
+  anchorDate: Date;
+  updatedAt: Date;
 }
 
 export interface FindSessionCandidatesParams extends MeterKey {
