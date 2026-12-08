@@ -18,6 +18,7 @@ import {
   MeteringMetricsService,
   MeteringMetricsSchedulerService,
   MeteringSchedulerService,
+  MeteringStrapiCacheClientProvider,
   MeteringSweepManager,
   MeteringSweepRepository,
   MetricsReportMetrics,
@@ -78,6 +79,7 @@ import { AppService } from './app.service';
     PrometheusServer,
     StatsDProvider,
     StrapiClient,
+    MeteringStrapiCacheClientProvider,
   ],
 })
 export class AppModule implements OnApplicationShutdown {
