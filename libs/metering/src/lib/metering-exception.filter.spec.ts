@@ -11,6 +11,7 @@ import {
   ClickHouseError,
   ClickHouseRateLimitError,
   ClickHouseTableNameError,
+  ClientNotAuthorizedForMeterError,
   MeterNotConfiguredError,
   MeteringError,
   PublishError,
@@ -55,6 +56,22 @@ describe('MeteringExceptionFilter', () => {
       statusCode: HttpStatus.NOT_FOUND,
       error: 'Not Found',
       message: 'Meter slug is not configured',
+    });
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+
+  it('maps ClientNotAuthorizedForMeterError to 403', () => {
+    filter.respond(
+      new ClientNotAuthorizedForMeterError('tokens', 'test-rp'),
+      response
+    );
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.FORBIDDEN);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: HttpStatus.FORBIDDEN,
+      error: 'Forbidden',
+      message: 'Client is not authorized for this meter',
     });
     expect(logger.error).not.toHaveBeenCalled();
     expect(mockSentryCaptureException).not.toHaveBeenCalled();

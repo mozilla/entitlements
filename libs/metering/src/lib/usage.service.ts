@@ -17,8 +17,12 @@ import { UsageMetrics } from './usage.metrics';
 import { MeteringEventsManager } from './metering-events.manager';
 import { MeteringPublisherManager } from './metering-publisher.manager';
 import { MeteringSweepManager } from './metering-sweep.manager';
-import { TimestampOutOfRangeError } from './metering.error';
+import {
+  ClientNotAuthorizedForMeterError,
+  TimestampOutOfRangeError,
+} from './metering.error';
 import type { MeterSubjectKey, WindowUsage } from './metering.types';
+import { isClientAuthorizedForMeter } from './utils/isClientAuthorizedForMeter';
 import { isTimestampInRange } from './utils/isTimestampInRange';
 import {
   type IngestUsageRequest,
@@ -60,6 +64,12 @@ export class UsageService {
       this.meteringConfigurationManager,
       ingestUsageRequest.slug
     );
+    if (!isClientAuthorizedForMeter(meter, clientId)) {
+      throw new ClientNotAuthorizedForMeterError(
+        ingestUsageRequest.slug,
+        clientId
+      );
+    }
 
     await this.meteringPublisherManager.publish({
       id: ingestUsageRequest.id,

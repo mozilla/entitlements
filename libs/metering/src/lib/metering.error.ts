@@ -96,6 +96,13 @@ export class MeterNotConfiguredError extends MeteringError {
   }
 }
 
+export class ClientNotAuthorizedForMeterError extends MeteringError {
+  constructor(slug: string, clientId: string) {
+    super('Client is not authorized for this meter', { slug, clientId });
+    this.name = 'ClientNotAuthorizedForMeterError';
+  }
+}
+
 export class UsageGrantLifetimeNotSupportedError extends MeteringError {
   constructor(slug: string, lifetime: string, windowKind: string) {
     super('Usage grant lifetime is not supported for this meter window', {

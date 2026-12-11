@@ -74,6 +74,10 @@ export class UsageController {
     description: 'Missing, malformed, or unrecognized bearer token',
   })
   @ApiResponse({
+    status: 403,
+    description: 'The meter does not authorize this client',
+  })
+  @ApiResponse({
     status: 404,
     description: 'The meter slug is not configured',
   })

@@ -25,6 +25,7 @@ import { MeteringPublisherManager } from './metering-publisher.manager';
 import { MeteringSweepManager } from './metering-sweep.manager';
 import {
   ClickHouseRateLimitError,
+  ClientNotAuthorizedForMeterError,
   MeterNotConfiguredError,
   PublishError,
   TimestampOutOfRangeError,
@@ -37,6 +38,7 @@ import { UsageService } from './usage.service';
 import { incrementedMetricValues } from '../testing';
 
 const CLIENT_ID = 'vpn';
+const AUTHORIZED_CLIENTS = [{ clientId: CLIENT_ID }, { clientId: 'relay' }];
 const NOW = new Date('2026-05-15T12:00:00.000Z');
 
 describe('UsageService', () => {
@@ -111,7 +113,9 @@ describe('UsageService', () => {
 
   describe('ingestUsage', () => {
     it('publishes the event for a configured slug', async () => {
-      const meter = StrapiMeterFactory();
+      const meter = StrapiMeterFactory({
+        authorizedClients: AUTHORIZED_CLIENTS,
+      });
       const timestamp = '2026-05-15T11:34:56.000Z';
       const ingestUsageRequest = IngestUsageRequestFactory({
         slug: meter.slug,
@@ -135,7 +139,9 @@ describe('UsageService', () => {
     });
 
     it('attributes the event to the authenticated client', async () => {
-      const meter = StrapiMeterFactory();
+      const meter = StrapiMeterFactory({
+        authorizedClients: AUTHORIZED_CLIENTS,
+      });
       meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
 
       await usageService.ingestUsage(
@@ -150,7 +156,9 @@ describe('UsageService', () => {
     });
 
     it('stamps the current time when the request omits a timestamp', async () => {
-      const meter = StrapiMeterFactory();
+      const meter = StrapiMeterFactory({
+        authorizedClients: AUTHORIZED_CLIENTS,
+      });
       meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
 
       await usageService.ingestUsage(
@@ -173,8 +181,21 @@ describe('UsageService', () => {
       expect(meteringPublisherManager.publish).not.toHaveBeenCalled();
     });
 
+    it('rejects a client the meter does not authorize with ClientNotAuthorizedForMeterError and publishes nothing', async () => {
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+        StrapiMeterFactory({ authorizedClients: [{ clientId: 'relay' }] })
+      );
+
+      await expect(
+        usageService.ingestUsage(CLIENT_ID, IngestUsageRequestFactory(), NOW)
+      ).rejects.toThrow(ClientNotAuthorizedForMeterError);
+      expect(meteringPublisherManager.publish).not.toHaveBeenCalled();
+    });
+
     it('rejects a far-future timestamp that ClickHouse would silently saturate', async () => {
-      const meter = StrapiMeterFactory();
+      const meter = StrapiMeterFactory({
+        authorizedClients: AUTHORIZED_CLIENTS,
+      });
       meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
 
       await expect(
@@ -191,7 +212,9 @@ describe('UsageService', () => {
     });
 
     it('rejects a timestamp older than the accepted backfill window', async () => {
-      const meter = StrapiMeterFactory();
+      const meter = StrapiMeterFactory({
+        authorizedClients: AUTHORIZED_CLIENTS,
+      });
       meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
 
       await expect(
@@ -220,7 +243,9 @@ describe('UsageService', () => {
     });
 
     it('propagates a publish failure so the caller can retry', async () => {
-      const meter = StrapiMeterFactory();
+      const meter = StrapiMeterFactory({
+        authorizedClients: AUTHORIZED_CLIENTS,
+      });
       meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
       meteringPublisherManager.publish.mockRejectedValue(
         new PublishError(new Error('pubsub down'))
@@ -247,6 +272,7 @@ describe('UsageService', () => {
         unit: 'tokens',
         limit: 1000,
         window: { kind: 'calendar', period: 'monthly' },
+        authorizedClients: AUTHORIZED_CLIENTS,
       });
     }
 
@@ -417,6 +443,7 @@ describe('UsageService', () => {
       it('reads a sliding window that ends at the end of the current hour', async () => {
         const meter = StrapiMeterFactory({
           window: { kind: 'sliding', durationMs: 5 * 60 * 60 * 1000 },
+          authorizedClients: AUTHORIZED_CLIENTS,
         });
         meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
 
@@ -439,6 +466,7 @@ describe('UsageService', () => {
       it('uses the open session as the window for a session meter', async () => {
         const meter = StrapiMeterFactory({
           window: { kind: 'session', durationMs: 30 * 60 * 1000 },
+          authorizedClients: AUTHORIZED_CLIENTS,
         });
         const params = UsageQueryParamsFactory({ slug: meter.slug });
         const sessionStart = new Date('2026-05-15T11:50:00.000Z');
@@ -469,6 +497,7 @@ describe('UsageService', () => {
       it('starts an empty window at now when a session meter subject has no open session', async () => {
         const meter = StrapiMeterFactory({
           window: { kind: 'session', durationMs: 30 * 60 * 1000 },
+          authorizedClients: AUTHORIZED_CLIENTS,
         });
         meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
 
@@ -574,6 +603,25 @@ describe('UsageService', () => {
       await expect(
         usageService.queryUsage(CLIENT_ID, UsageQueryParamsFactory(), NOW)
       ).rejects.toThrow(MeterNotConfiguredError);
+    });
+
+    it('returns usage to a client the meter does not authorize', async () => {
+      const meter = StrapiMeterFactory({
+        authorizedClients: [{ clientId: 'relay' }],
+      });
+      meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
+      usageCountersManager.findWindowUsage.mockResolvedValue({
+        ...MONTHLY_WINDOW,
+        usage: 250,
+      });
+
+      const result = await usageService.queryUsage(
+        CLIENT_ID,
+        UsageQueryParamsFactory({ slug: meter.slug }),
+        NOW
+      );
+
+      expect(result.usage).toBe(250);
     });
   });
 });

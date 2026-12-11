@@ -81,6 +81,10 @@ export class UsageGrantsController {
     description: 'Missing, malformed, or unrecognized bearer token',
   })
   @ApiResponse({
+    status: 403,
+    description: 'The meter does not authorize this client',
+  })
+  @ApiResponse({
     status: 404,
     description: 'The meter slug is not configured',
   })
@@ -160,8 +164,8 @@ export class UsageGrantsController {
     summary: 'Delete a usage grant',
     description:
       'Deletes a single usage grant by its identifier. ' +
-      'Requires a valid metering service credential. Metering clients are mutually ' +
-      'trusted: any authenticated client may delete a grant created by any other client.',
+      'Requires a valid metering service credential. The grant must be on a meter ' +
+      'that authorizes the client.',
   })
   @ApiParam({
     name: 'grantId',
@@ -176,7 +180,15 @@ export class UsageGrantsController {
     status: 401,
     description: 'Missing, malformed, or unrecognized bearer token',
   })
-  @ApiResponse({ status: 404, description: 'No grant exists with that id' })
+  @ApiResponse({
+    status: 403,
+    description: "The grant's meter does not authorize this client",
+  })
+  @ApiResponse({
+    status: 404,
+    description:
+      'No grant exists with that id, or its meter slug is not configured',
+  })
   @ApiResponse({
     status: 500,
     description: 'Unexpected error',
@@ -187,6 +199,9 @@ export class UsageGrantsController {
     authenticatedMeteringClient: AuthenticatedMeteringClient
   ): Promise<void> {
     const params = parseRequest(deleteUsageGrantParamsSchema, { grantId });
-    await this.usageGrantsService.deleteGrant(params.grantId);
+    await this.usageGrantsService.deleteGrant(
+      authenticatedMeteringClient.clientId,
+      params.grantId
+    );
   }
 }
