@@ -5,7 +5,11 @@
 import type { MeteringWindow } from '@entitlements/shared/cms';
 
 import { buildCounterWrites } from './buildCounterWrites';
-import { dayCountersExpireAt, hourCountersExpireAt } from './counterExpiry';
+import {
+  activeSubjectsExpireAt,
+  dayCountersExpireAt,
+  hourCountersExpireAt,
+} from './counterExpiry';
 
 const MONTHLY: MeteringWindow = { kind: 'calendar', period: 'monthly' };
 const SLIDING_DURATION_MS = 24 * 60 * 60 * 1000;
@@ -35,6 +39,7 @@ function event(
 }
 
 const MONTHLY_KEY = 'usage-days:["vpn","monthly","user-1","2026-11"]';
+const MONTHLY_ACTIVE_KEY = 'active-subjects:["vpn","monthly","2026-11-05"]';
 
 describe('buildCounterWrites', () => {
   it('adds a calendar event to the day field of its month hash', () => {
@@ -55,6 +60,15 @@ describe('buildCounterWrites', () => {
         },
       ],
       sessionEvents: [],
+      activeSubjects: [
+        {
+          key: MONTHLY_ACTIVE_KEY,
+          subjects: ['user-1'],
+          expireAtSeconds: activeSubjectsExpireAt(
+            new Date('2026-11-05T13:37:00.000Z')
+          ),
+        },
+      ],
     });
   });
 
@@ -133,6 +147,15 @@ describe('buildCounterWrites', () => {
           durationMs: SESSION_DURATION_MS,
         },
       ],
+      activeSubjects: [
+        {
+          key: 'active-subjects:["vpn","session","2026-11-05"]',
+          subjects: ['user-1'],
+          expireAtSeconds: activeSubjectsExpireAt(
+            new Date('2026-11-05T13:37:00.000Z')
+          ),
+        },
+      ],
     });
   });
 
@@ -154,6 +177,65 @@ describe('buildCounterWrites', () => {
         [event('removed', 5, '2026-11-05T13:37:00.000Z')],
         new Map()
       )
-    ).toEqual({ increments: [], expiries: [], sessionEvents: [] });
+    ).toEqual({
+      increments: [],
+      expiries: [],
+      sessionEvents: [],
+      activeSubjects: [],
+    });
+  });
+
+  it('adds every subject of a meter and day to one active subjects key, once each', () => {
+    const writes = buildCounterWrites(
+      [
+        event('monthly', 5, '2026-11-05T01:00:00.000Z', 'user-1'),
+        event('monthly', 7, '2026-11-05T02:00:00.000Z', 'user-2'),
+        event('monthly', 3, '2026-11-05T23:00:00.000Z', 'user-1'),
+      ],
+      new Map([['monthly', MONTHLY]])
+    );
+
+    expect(writes.activeSubjects).toEqual([
+      {
+        key: MONTHLY_ACTIVE_KEY,
+        subjects: ['user-1', 'user-2'],
+        expireAtSeconds: activeSubjectsExpireAt(
+          new Date('2026-11-05T01:00:00.000Z')
+        ),
+      },
+    ]);
+  });
+
+  it('keys active subjects by the UTC day of the event time', () => {
+    const writes = buildCounterWrites(
+      [
+        event('monthly', 5, '2026-11-04T23:59:59.999Z'),
+        event('monthly', 7, '2026-11-05T00:00:00.000Z'),
+      ],
+      new Map([['monthly', MONTHLY]])
+    );
+
+    expect(writes.activeSubjects.map((write) => write.key)).toEqual([
+      'active-subjects:["vpn","monthly","2026-11-04"]',
+      MONTHLY_ACTIVE_KEY,
+    ]);
+  });
+
+  it('keeps active subjects of two meters under separate keys', () => {
+    const writes = buildCounterWrites(
+      [
+        event('monthly', 5, '2026-11-05T13:37:00.000Z'),
+        event('sliding', 5, '2026-11-05T13:37:00.000Z'),
+      ],
+      new Map<string, MeteringWindow>([
+        ['monthly', MONTHLY],
+        ['sliding', SLIDING],
+      ])
+    );
+
+    expect(writes.activeSubjects.map((write) => write.key)).toEqual([
+      MONTHLY_ACTIVE_KEY,
+      'active-subjects:["vpn","sliding","2026-11-05"]',
+    ]);
   });
 });

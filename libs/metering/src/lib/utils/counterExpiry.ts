@@ -34,6 +34,10 @@ export function hourCountersExpireAt(time: Date, durationMs: number): number {
   return toSeconds(dayEndMs + durationMs + HOUR_MS);
 }
 
+export function activeSubjectsExpireAt(time: Date): number {
+  return toSeconds(startOfUtcDay(time).getTime() + 2 * DAY_MS);
+}
+
 export function sessionExpireAt(
   sessionStart: Date,
   durationMs: number

@@ -30,9 +30,13 @@ import { ConsumerMetrics } from './metering-consumer.metrics';
 import type { DedupeKeys, DedupeStatus, PubSubMessage } from './metering.types';
 import { UsageCountersManager } from './usage-counters.manager';
 import { MeteringPubSubClient } from './metering-pubsub.provider';
-import { dayCountersExpireAt } from './utils/counterExpiry';
+import {
+  activeSubjectsExpireAt,
+  dayCountersExpireAt,
+} from './utils/counterExpiry';
 import { hashEventId } from './utils/hashEventId';
 import {
+  activeSubjectsKey,
   dayCountersKey,
   dedupeKey,
   legacyDedupeKey,
@@ -471,6 +475,15 @@ describe('MeteringConsumerService', () => {
             },
           ],
           sessionEvents: [],
+          activeSubjects: [
+            {
+              key: activeSubjectsKey(WIRE_EVENT, '2026-05-07'),
+              subjects: ['user-1'],
+              expireAtSeconds: activeSubjectsExpireAt(
+                new Date(WIRE_EVENT.timestamp)
+              ),
+            },
+          ],
         }
       );
     });
@@ -495,7 +508,7 @@ describe('MeteringConsumerService', () => {
       expect(meteringEventsManager.insertEvents).toHaveBeenCalledTimes(1);
       expect(usageCountersManager.confirm).toHaveBeenCalledWith(
         [dedupeKeysFor('vpn', 'event-1').key],
-        { increments: [], expiries: [], sessionEvents: [] }
+        { increments: [], expiries: [], sessionEvents: [], activeSubjects: [] }
       );
       expect(message.ack).toHaveBeenCalled();
     });
@@ -864,6 +877,15 @@ describe('MeteringConsumerService', () => {
             eventTimeMs: Date.parse(WIRE_EVENT.timestamp),
             amount: 5,
             durationMs: SESSION_DURATION_MS,
+          },
+        ],
+        activeSubjects: [
+          {
+            key: activeSubjectsKey(WIRE_EVENT, '2026-05-07'),
+            subjects: ['user-1'],
+            expireAtSeconds: activeSubjectsExpireAt(
+              new Date(WIRE_EVENT.timestamp)
+            ),
           },
         ],
       });

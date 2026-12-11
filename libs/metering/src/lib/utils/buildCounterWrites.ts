@@ -5,14 +5,24 @@
 import type { MeteringWindow } from '@entitlements/shared/cms';
 
 import type {
+  ActiveSubjectsWrite,
   CountedEvent,
   CounterExpiry,
   CounterIncrement,
   CounterWrites,
   SessionEventWrite,
 } from '../metering.types';
-import { dayCountersExpireAt, hourCountersExpireAt } from './counterExpiry';
-import { dayCountersKey, hourCountersKey, sessionKey } from './redisKeys';
+import {
+  activeSubjectsExpireAt,
+  dayCountersExpireAt,
+  hourCountersExpireAt,
+} from './counterExpiry';
+import {
+  activeSubjectsKey,
+  dayCountersKey,
+  hourCountersKey,
+  sessionKey,
+} from './redisKeys';
 import { dayField, dayOf, hourField, monthOf } from './usageBuckets';
 
 export function buildCounterWrites(
@@ -22,6 +32,10 @@ export function buildCounterWrites(
   const increments = new Map<string, CounterIncrement>();
   const expiries = new Map<string, CounterExpiry>();
   const sessionEvents: SessionEventWrite[] = [];
+  const activeSubjects = new Map<
+    string,
+    Omit<ActiveSubjectsWrite, 'subjects'> & { subjects: Set<string> }
+  >();
 
   const increment = (
     key: string,
@@ -43,6 +57,18 @@ export function buildCounterWrites(
     const window = windowsBySlug.get(event.slug);
     if (!window) {
       continue;
+    }
+
+    const activeKey = activeSubjectsKey(event, dayOf(event.eventTime));
+    const active = activeSubjects.get(activeKey);
+    if (active) {
+      active.subjects.add(event.subject);
+    } else {
+      activeSubjects.set(activeKey, {
+        key: activeKey,
+        subjects: new Set([event.subject]),
+        expireAtSeconds: activeSubjectsExpireAt(event.eventTime),
+      });
     }
 
     if (window.kind === 'session') {
@@ -75,5 +101,9 @@ export function buildCounterWrites(
     increments: Array.from(increments.values()),
     expiries: Array.from(expiries.values()),
     sessionEvents: sessionEvents.sort((a, b) => a.eventTimeMs - b.eventTimeMs),
+    activeSubjects: Array.from(activeSubjects.values(), (active) => ({
+      ...active,
+      subjects: Array.from(active.subjects),
+    })),
   };
 }

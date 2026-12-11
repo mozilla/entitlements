@@ -20,7 +20,9 @@ import type {
 import { UsageCountersManager } from './usage-counters.manager';
 import { buildCounterWrites } from './utils/buildCounterWrites';
 import { parseRedisRunId } from './utils/parseRedisRunId';
+import { activeSubjectsKey } from './utils/redisKeys';
 import { resolveWindow } from './utils/resolveWindow';
+import { dayOf } from './utils/usageBuckets';
 
 const REDIS_HOST = process.env['REDIS_TEST_HOST'] ?? 'localhost';
 const REDIS_PORT = Number(process.env['REDIS_TEST_PORT'] ?? 6379);
@@ -33,6 +35,7 @@ const NO_COUNTER_WRITES: CounterWrites = {
   increments: [],
   expiries: [],
   sessionEvents: [],
+  activeSubjects: [],
 };
 
 const SESSION_KEY = 'session:["vpn","chat","user-1"]';
@@ -344,9 +347,9 @@ describe('UsageCountersManager claims and confirms against a real Redis', () => 
 
     function counterWrites(amount: number): CounterWrites {
       return {
+        ...NO_COUNTER_WRITES,
         increments: [{ key: counterKey, field: 'd5', amount }],
         expiries: [{ key: counterKey, expireAtSeconds }],
-        sessionEvents: [],
       };
     }
 
@@ -361,6 +364,60 @@ describe('UsageCountersManager claims and confirms against a real Redis', () => 
       await manager.confirm(['vpn:e1'], counterWrites(5));
 
       await expect(prefixed.ttl(counterKey)).resolves.toBeGreaterThan(3500);
+    });
+  });
+
+  describe('active subjects', () => {
+    const meterKey = { clientId: 'vpn', slug: 'chat' };
+    const now = new Date();
+    const activeKey = activeSubjectsKey(meterKey, dayOf(now));
+    const expireAtSeconds = Math.ceil(now.getTime() / 1000) + 3600;
+
+    beforeEach(async () => {
+      await prefixed.set('redis-fully-populated', 'now');
+    });
+
+    function activeSubjectWrites(...subjects: string[]): CounterWrites {
+      return {
+        ...NO_COUNTER_WRITES,
+        activeSubjects: [{ key: activeKey, subjects, expireAtSeconds }],
+      };
+    }
+
+    it('counts zero subjects for a day with no confirmed events', async () => {
+      await expect(manager.findActiveSubjectCount(meterKey, now)).resolves.toBe(
+        0
+      );
+    });
+
+    it('counts each subject once across confirmed batches', async () => {
+      await manager.confirm(
+        ['vpn:e1'],
+        activeSubjectWrites('user-1', 'user-2')
+      );
+      await manager.confirm(['vpn:e2'], activeSubjectWrites('user-1'));
+
+      await expect(manager.findActiveSubjectCount(meterKey, now)).resolves.toBe(
+        2
+      );
+    });
+
+    it('counts subjects added by a rebuild', async () => {
+      await manager.writeCounterTotals(
+        [{ key: 'usage-days:k', field: 'd5', amount: 1 }],
+        [],
+        [{ key: activeKey, subjects: ['user-1'], expireAtSeconds }]
+      );
+
+      await expect(manager.findActiveSubjectCount(meterKey, now)).resolves.toBe(
+        1
+      );
+    });
+
+    it('sets the expiry of the active subjects key', async () => {
+      await manager.confirm(['vpn:e1'], activeSubjectWrites('user-1'));
+
+      await expect(prefixed.ttl(activeKey)).resolves.toBeGreaterThan(3500);
     });
   });
 

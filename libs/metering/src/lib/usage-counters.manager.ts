@@ -12,6 +12,7 @@ import { MeteringRedisConfig } from './metering-redis.config';
 import { SESSION_EXPIRY_GRACE_MS } from './metering.constants';
 import { UsageCountersError } from './metering.error';
 import type {
+  ActiveSubjectsWrite,
   CounterExpiry,
   CounterIncrement,
   CounterWrites,
@@ -32,15 +33,21 @@ import {
   REDIS_CHECKED_AT_KEY,
   REDIS_FULLY_POPULATED_KEY,
   REDIS_RUN_ID_KEY,
+  activeSubjectsKey,
   isDedupeStoredValue,
   meterWindowKey,
   sessionKey,
 } from './utils/redisKeys';
 import { isSessionOpen, resolveWindow } from './utils/resolveWindow';
 import { toError } from './utils/toError';
-import { counterReadsForBuckets, splitIntoBuckets } from './utils/usageBuckets';
+import {
+  counterReadsForBuckets,
+  dayOf,
+  splitIntoBuckets,
+} from './utils/usageBuckets';
 
 const nullableStringsSchema = z.array(z.string().nullable());
+const countSchema = z.number();
 
 const APPLY_SESSION_EVENTS_SCRIPT = `#!lua
 for index, key in ipairs(KEYS) do
@@ -167,6 +174,23 @@ export class UsageCountersManager implements OnApplicationShutdown {
     return starts;
   }
 
+  async findActiveSubjectCount(
+    meterKey: MeterKey,
+    now: Date
+  ): Promise<number | undefined> {
+    const pipeline = this.redis.pipeline();
+    pipeline.get(REDIS_FULLY_POPULATED_KEY);
+    pipeline.pfcount(activeSubjectsKey(meterKey, dayOf(now)));
+    const [fullyPopulated, count] = await this.exec(
+      pipeline,
+      'findActiveSubjectCount'
+    );
+    if (fullyPopulated === null) {
+      return undefined;
+    }
+    return countSchema.parse(count);
+  }
+
   async isIngestAllowed(): Promise<boolean> {
     const pipeline = this.redis.pipeline();
     pipeline.get(REDIS_FULLY_POPULATED_KEY);
@@ -231,6 +255,7 @@ export class UsageCountersManager implements OnApplicationShutdown {
     for (const { key, expireAtSeconds } of counterWrites.expiries) {
       transaction.expireat(key, expireAtSeconds);
     }
+    this.addActiveSubjects(transaction, counterWrites.activeSubjects);
     const { sessionEvents } = counterWrites;
     if (sessionEvents.length > 0) {
       transaction.eval(
@@ -342,7 +367,8 @@ export class UsageCountersManager implements OnApplicationShutdown {
 
   async writeCounterTotals(
     totals: CounterIncrement[],
-    expiries: CounterExpiry[]
+    expiries: CounterExpiry[],
+    activeSubjects: ActiveSubjectsWrite[]
   ): Promise<void> {
     if (totals.length === 0) {
       return;
@@ -354,6 +380,7 @@ export class UsageCountersManager implements OnApplicationShutdown {
     for (const { key, expireAtSeconds } of expiries) {
       pipeline.expireat(key, expireAtSeconds);
     }
+    this.addActiveSubjects(pipeline, activeSubjects);
     await this.exec(pipeline, 'writeCounterTotals');
   }
 
@@ -376,6 +403,17 @@ export class UsageCountersManager implements OnApplicationShutdown {
     await this.exec(pipeline, 'writeSessions');
   }
 
+  async writeActiveSubjects(
+    activeSubjects: ActiveSubjectsWrite[]
+  ): Promise<void> {
+    if (activeSubjects.length === 0) {
+      return;
+    }
+    const pipeline = this.redis.pipeline();
+    this.addActiveSubjects(pipeline, activeSubjects);
+    await this.exec(pipeline, 'writeActiveSubjects');
+  }
+
   async writeDedupeKeys(keys: DedupeKeyState[]): Promise<void> {
     if (keys.length === 0) {
       return;
@@ -392,6 +430,16 @@ export class UsageCountersManager implements OnApplicationShutdown {
       await this.redis.quit();
     } catch {
       this.redis.disconnect();
+    }
+  }
+
+  private addActiveSubjects(
+    pipeline: MeteringRedisPipeline,
+    activeSubjects: ActiveSubjectsWrite[]
+  ): void {
+    for (const { key, subjects, expireAtSeconds } of activeSubjects) {
+      pipeline.pfadd(key, ...subjects);
+      pipeline.expireat(key, expireAtSeconds);
     }
   }
 

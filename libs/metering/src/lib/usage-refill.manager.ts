@@ -8,20 +8,33 @@ import type { MeteringWindow } from '@entitlements/shared/cms';
 
 import { MeteringRedisConfig } from './metering-redis.config';
 import { MeteringUsageCountersConfig } from './metering-usage-counters.config';
-import { MAX_TIMESTAMP_FUTURE_MS } from './metering.constants';
-import type { CounterIncrement, MeterKey } from './metering.types';
+import { DAY_MS, MAX_TIMESTAMP_FUTURE_MS } from './metering.constants';
+import type {
+  ActiveSubjectsWrite,
+  CounterIncrement,
+  MeterKey,
+} from './metering.types';
 import {
   UsageCountersManager,
   type DedupeKeyState,
   type SessionState,
 } from './usage-counters.manager';
-import { UsageRefillRepository } from './usage-refill.repository';
 import {
+  UsageRefillRepository,
+  type DayTotalRow,
+} from './usage-refill.repository';
+import {
+  activeSubjectsExpireAt,
   dayCountersExpireAt,
   hourCountersExpireAt,
   sessionExpireAt,
 } from './utils/counterExpiry';
-import { dayCountersKey, dedupeKey, hourCountersKey } from './utils/redisKeys';
+import {
+  activeSubjectsKey,
+  dayCountersKey,
+  dedupeKey,
+  hourCountersKey,
+} from './utils/redisKeys';
 import { resolveWindow } from './utils/resolveWindow';
 import {
   dayField,
@@ -41,8 +54,28 @@ export interface RefillCounts {
   dedupeKeys: number;
 }
 
+interface ActiveSubject {
+  key: string;
+  subject: string;
+  expireAtSeconds: number;
+}
+
 interface CounterTotal extends CounterIncrement {
   expireAtSeconds: number;
+  activeSubject?: ActiveSubject;
+}
+
+function groupActiveSubjects(entries: ActiveSubject[]): ActiveSubjectsWrite[] {
+  const activeSubjects = new Map<string, ActiveSubjectsWrite>();
+  for (const { key, subject, expireAtSeconds } of entries) {
+    const existing = activeSubjects.get(key);
+    if (existing) {
+      existing.subjects.push(subject);
+    } else {
+      activeSubjects.set(key, { key, subjects: [subject], expireAtSeconds });
+    }
+  }
+  return Array.from(activeSubjects.values());
 }
 
 class WriteBatch<T> {
@@ -87,16 +120,14 @@ export class UsageRefillManager {
   ): Promise<RefillCounts> {
     const { window } = meter;
     if (window.kind === 'session') {
-      return {
-        counters: 0,
-        sessions: await this.refillSessions(
-          meter,
-          window.durationMs,
-          touchedSince,
-          now
-        ),
-        dedupeKeys: 0,
-      };
+      const sessions = await this.refillSessions(
+        meter,
+        window.durationMs,
+        touchedSince,
+        now
+      );
+      await this.refillActiveSubjects(meter, touchedSince, now);
+      return { counters: 0, sessions, dedupeKeys: 0 };
     }
 
     const { windowStart } = resolveWindow(window, now);
@@ -118,6 +149,7 @@ export class UsageRefillManager {
         field: dayField(day),
         amount: row.usage,
         expireAtSeconds: dayCountersExpireAt(day, window),
+        activeSubject: this.activeSubject(meter, row),
       });
     }
 
@@ -195,6 +227,39 @@ export class UsageRefillManager {
     return batch.written;
   }
 
+  private async refillActiveSubjects(
+    meter: MeterKey,
+    touchedSince: Date | null,
+    now: Date
+  ): Promise<void> {
+    const batch = this.batch((entries: ActiveSubject[]) =>
+      this.usageCountersManager.writeActiveSubjects(
+        groupActiveSubjects(entries)
+      )
+    );
+
+    for await (const row of this.usageRefillRepository.streamDayTotals({
+      clientId: meter.clientId,
+      slug: meter.slug,
+      from: startOfUtcDay(new Date(now.getTime() - DAY_MS)),
+      to: new Date(now.getTime() + MAX_TIMESTAMP_FUTURE_MS),
+      touchedSince,
+    })) {
+      await batch.add(this.activeSubject(meter, row));
+    }
+    await batch.flush();
+  }
+
+  private activeSubject(meter: MeterKey, row: DayTotalRow): ActiveSubject {
+    return {
+      key: activeSubjectsKey(meter, row.day),
+      subject: row.subject,
+      expireAtSeconds: activeSubjectsExpireAt(
+        new Date(`${row.day}T00:00:00.000Z`)
+      ),
+    };
+  }
+
   private batch<T>(write: (items: T[]) => Promise<void>): WriteBatch<T> {
     return new WriteBatch(write, this.usageCountersConfig.refillBatchSize);
   }
@@ -205,7 +270,12 @@ export class UsageRefillManager {
     );
     return this.usageCountersManager.writeCounterTotals(
       totals.map(({ key, field, amount }) => ({ key, field, amount })),
-      Array.from(expiries.values())
+      Array.from(expiries.values()),
+      groupActiveSubjects(
+        totals.flatMap(({ activeSubject }) =>
+          activeSubject ? [activeSubject] : []
+        )
+      )
     );
   }
 }
