@@ -5,6 +5,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { LoggerService } from '@nestjs/common';
 import { RateLimiterRes } from 'rate-limiter-flexible';
+import * as undici from 'undici';
 import { z } from 'zod';
 
 import {
@@ -52,6 +53,7 @@ export class ClickHouseClient {
   private readonly headers: Record<string, string>;
   private readonly timeoutMs: number;
   private readonly settings: ClickHouseParams;
+  private readonly streamDispatcher = new undici.Agent({ headersTimeout: 0 });
 
   constructor(
     clickHouseConfig: ClickHouseConfig,
@@ -125,9 +127,13 @@ export class ClickHouseClient {
     const search = this.querySearch(params, settings);
     await this.consumeBudget('stream', budget);
 
-    let response: Response;
+    let response: undici.Response;
     try {
-      response = await this.post(search, sql, timeoutMs ?? this.timeoutMs);
+      response = await this.postStream(
+        search,
+        sql,
+        timeoutMs ?? this.timeoutMs
+      );
     } catch (err) {
       throw new ClickHouseError('stream', toError(err));
     }
@@ -205,16 +211,20 @@ export class ClickHouseClient {
     }
   }
 
+  private requestUrl(search: ClickHouseParams): URL {
+    const url = new URL(this.endpoint);
+    for (const [name, value] of Object.entries(search)) {
+      url.searchParams.set(name, String(value));
+    }
+    return url;
+  }
+
   private post(
     search: ClickHouseParams,
     body: string,
     timeoutMs: number
   ): Promise<Response> {
-    const url = new URL(this.endpoint);
-    for (const [name, value] of Object.entries(search)) {
-      url.searchParams.set(name, String(value));
-    }
-    return fetch(url, {
+    return fetch(this.requestUrl(search), {
       method: 'POST',
       headers: this.headers,
       body,
@@ -222,9 +232,23 @@ export class ClickHouseClient {
     });
   }
 
+  private postStream(
+    search: ClickHouseParams,
+    body: string,
+    timeoutMs: number
+  ): Promise<undici.Response> {
+    return undici.fetch(this.requestUrl(search), {
+      method: 'POST',
+      headers: this.headers,
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+      dispatcher: this.streamDispatcher,
+    });
+  }
+
   private async responseError(
     operation: string,
-    response: Response
+    response: Pick<Response, 'status' | 'text'>
   ): Promise<ClickHouseError> {
     const text = await response.text().catch(() => '');
     return new ClickHouseError(
@@ -234,7 +258,7 @@ export class ClickHouseClient {
   }
 
   private async *readLines(
-    body: ReadableStream<Uint8Array>
+    body: AsyncIterable<Uint8Array>
   ): AsyncGenerator<string> {
     const decoder = new TextDecoder();
     let buffered = '';
