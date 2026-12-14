@@ -423,6 +423,54 @@ describe('UsageCountersManager', () => {
         UsageCountersError
       );
     });
+
+    describe('when repairOnRestart is off', () => {
+      beforeEach(async () => {
+        const moduleRef = await Test.createTestingModule({
+          providers: [
+            UsageCountersManager,
+            {
+              provide: MeteringRedisConfig,
+              useValue: { ...MockMeteringRedisConfig, repairOnRestart: false },
+            },
+            { provide: MeteringRedisClient, useValue: redis },
+          ],
+        }).compile();
+        manager = moduleRef.get(UsageCountersManager);
+      });
+
+      it('allows ingest when the recorded run id is from another Redis run, as after a failover', async () => {
+        replyWith([
+          [null, POPULATED],
+          [null, null],
+          [null, 'old-run-id'],
+        ]);
+
+        await expect(manager.isIngestAllowed()).resolves.toBe(true);
+      });
+
+      it('does not read the run id from INFO server', async () => {
+        replyWith([
+          [null, POPULATED],
+          [null, null],
+          [null, 'old-run-id'],
+        ]);
+
+        await manager.isIngestAllowed();
+
+        expect(redis.info).not.toHaveBeenCalled();
+      });
+
+      it('still refuses ingest while a refill has paused it', async () => {
+        replyWith([
+          [null, POPULATED],
+          [null, '2026-05-15T12:01:00.000Z'],
+          [null, 'old-run-id'],
+        ]);
+
+        await expect(manager.isIngestAllowed()).resolves.toBe(false);
+      });
+    });
   });
 
   describe('claim', () => {

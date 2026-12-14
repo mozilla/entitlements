@@ -34,6 +34,14 @@ export class MeteringRedisConfig {
   @IsBoolean()
   public readonly tls: boolean = false;
 
+  // Redis keeps its data through a restart or failover. When this option is off,
+  // a handful of writes lost in a failover can go uncounted.
+  // The benefit of this option being off is we don't require a rebuild and
+  // ingest pause on restart. General recommendation: off - I left default as on for safety
+  @Transform(stringToBoolean)
+  @IsBoolean()
+  public readonly repairOnRestart: boolean = true;
+
   @IsString()
   @IsNotEmpty()
   public readonly keyPrefix: string = 'metering:';
@@ -63,6 +71,7 @@ export const MockMeteringRedisConfig = {
   host: '127.0.0.1',
   port: 6379,
   tls: false,
+  repairOnRestart: true,
   keyPrefix: 'test-metering:',
   claimTtlSeconds: 60,
   dedupeTtlSeconds: 90_000,

@@ -84,7 +84,7 @@ export class UsageRefillService {
       return 'refilled';
     }
 
-    if (state.runId !== runId) {
+    if (this.meteringRedisConfig.repairOnRestart && state.runId !== runId) {
       const lastCheckedMs = state.checkedAt?.getTime() ?? dedupeSince.getTime();
       const since = new Date(
         lastCheckedMs - this.usageCountersConfig.repairMarginMs
