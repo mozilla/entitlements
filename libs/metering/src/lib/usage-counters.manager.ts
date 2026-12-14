@@ -192,6 +192,7 @@ export class UsageCountersManager implements OnApplicationShutdown {
   }
 
   async isIngestAllowed(): Promise<boolean> {
+    const checkRunId = this.meteringRedisConfig.repairOnRestart;
     const pipeline = this.redis.pipeline();
     pipeline.get(REDIS_FULLY_POPULATED_KEY);
     pipeline.get(INGEST_PAUSED_KEY);
@@ -199,12 +200,12 @@ export class UsageCountersManager implements OnApplicationShutdown {
     const [[fullyPopulated, ingestPaused, recordedRunId], runId] =
       await Promise.all([
         this.exec(pipeline, 'isIngestAllowed'),
-        this.readRunId('isIngestAllowed'),
+        checkRunId ? this.readRunId('isIngestAllowed') : null,
       ]);
     return (
       fullyPopulated !== null &&
       ingestPaused === null &&
-      recordedRunId === runId
+      (!checkRunId || recordedRunId === runId)
     );
   }
 

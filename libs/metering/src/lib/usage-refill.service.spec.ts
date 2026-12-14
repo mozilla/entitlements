@@ -89,7 +89,6 @@ describe('UsageRefillService', () => {
   let logger: jest.Mocked<Pick<LoggerService, 'log' | 'warn' | 'error'>>;
 
   beforeEach(async () => {
-    registry = new Registry();
     meteringConfigurationManager = {
       getMeterBySlug: jest
         .fn()
@@ -121,6 +120,13 @@ describe('UsageRefillService', () => {
     statsd = { increment: jest.fn(), timing: jest.fn(), gauge: jest.fn() };
     logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
+    service = await buildService(MockMeteringRedisConfig);
+  });
+
+  async function buildService(
+    redisConfig: MeteringRedisConfig
+  ): Promise<UsageRefillService> {
+    registry = new Registry();
     const moduleRef = await Test.createTestingModule({
       providers: [
         UsageRefillService,
@@ -130,7 +136,7 @@ describe('UsageRefillService', () => {
         },
         { provide: MeteringSweepManager, useValue: meteringSweepManager },
         { provide: MeteringSweepConfig, useValue: MockMeteringSweepConfig },
-        { provide: MeteringRedisConfig, useValue: MockMeteringRedisConfig },
+        { provide: MeteringRedisConfig, useValue: redisConfig },
         {
           provide: MeteringUsageCountersConfig,
           useValue: MockMeteringUsageCountersConfig,
@@ -144,8 +150,8 @@ describe('UsageRefillService', () => {
       ],
     }).compile();
 
-    service = moduleRef.get(UsageRefillService);
-  });
+    return moduleRef.get(UsageRefillService);
+  }
 
   describe('when Redis is fully populated and unchanged', () => {
     it('only records the check', async () => {
@@ -312,6 +318,29 @@ describe('UsageRefillService', () => {
 
       expect(countersManager.markChecked).toHaveBeenCalledWith('run-b', NOW);
       expect(countersManager.markFullyPopulated).not.toHaveBeenCalled();
+    });
+
+    describe('when repairOnRestart is off', () => {
+      beforeEach(async () => {
+        service = await buildService({
+          ...MockMeteringRedisConfig,
+          repairOnRestart: false,
+        });
+      });
+
+      it('does not rebuild anything or pause ingest', async () => {
+        await expect(service.refillIfNeeded(NOW)).resolves.toBe('checked');
+
+        expect(refillManager.refillMeter).not.toHaveBeenCalled();
+        expect(refillManager.refillDedupeKeys).not.toHaveBeenCalled();
+        expect(countersManager.pauseIngest).not.toHaveBeenCalled();
+      });
+
+      it('records the new run id', async () => {
+        await service.refillIfNeeded(NOW);
+
+        expect(countersManager.markChecked).toHaveBeenCalledWith('run-b', NOW);
+      });
     });
   });
 
