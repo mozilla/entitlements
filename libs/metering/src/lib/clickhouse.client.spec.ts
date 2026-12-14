@@ -4,6 +4,14 @@
 
 import 'reflect-metadata';
 
+import { once } from 'node:events';
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
+
 import { Logger } from '@nestjs/common';
 import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { z } from 'zod';
@@ -446,22 +454,67 @@ describe('ClickHouseClient', () => {
   });
 
   describe('stream', () => {
-    function respondInChunks(chunks: string[], status = 200): void {
-      const encoder = new TextEncoder();
-      fetchMock.mockResolvedValue(
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              for (const chunk of chunks) {
-                controller.enqueue(encoder.encode(chunk));
-              }
-              controller.close();
-            },
-          }),
-          { status }
-        )
-      );
+    interface ReceivedRequest {
+      method: string | undefined;
+      url: URL;
+      headers: IncomingHttpHeaders;
+      body: string;
     }
+
+    let server: Server;
+    let streamClient: ClickHouseClient;
+    let received: ReceivedRequest[];
+    let respond: (response: ServerResponse) => void;
+
+    function respondInChunks(chunks: string[], status = 200): void {
+      respond = (response) => {
+        response.writeHead(status);
+        for (const chunk of chunks) {
+          response.write(chunk);
+        }
+        response.end();
+      };
+    }
+
+    function lastRequest(): ReceivedRequest {
+      return received[received.length - 1];
+    }
+
+    beforeEach(async () => {
+      received = [];
+      respondInChunks(['']);
+      server = createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on('data', (chunk: Buffer) => chunks.push(chunk));
+        request.on('end', () => {
+          received.push({
+            method: request.method,
+            url: new URL(request.url ?? '/', 'http://127.0.0.1'),
+            headers: request.headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+          respond(response);
+        });
+      });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      const address = server.address();
+      if (address === null || typeof address === 'string') {
+        throw new Error('Test server is not listening on a TCP port');
+      }
+      streamClient = new ClickHouseClient(
+        { ...config, url: `http://127.0.0.1:${address.port}` },
+        statsd,
+        rateLimiters,
+        logger
+      );
+    });
+
+    afterEach(async () => {
+      server.closeAllConnections();
+      server.close();
+      await once(server, 'close');
+    });
 
     it('yields each row as it arrives, across chunk boundaries', async () => {
       respondInChunks([
@@ -471,7 +524,7 @@ describe('ClickHouseClient', () => {
       ]);
 
       await expect(
-        collect(client.stream({ sql: 'SELECT 1', rowSchema }))
+        collect(streamClient.stream({ sql: 'SELECT 1', rowSchema }))
       ).resolves.toEqual([
         { subject: 'a', usage: 1 },
         { subject: 'b', usage: 2 },
@@ -483,63 +536,120 @@ describe('ClickHouseClient', () => {
       respondInChunks(['{"subject":"a","usage":1}\n\n']);
 
       await expect(
-        collect(client.stream({ sql: 'SELECT 1', rowSchema }))
+        collect(streamClient.stream({ sql: 'SELECT 1', rowSchema }))
       ).resolves.toEqual([{ subject: 'a', usage: 1 }]);
     });
 
-    it('overrides the configured settings with the per-call settings', async () => {
-      respondInChunks(['']);
-
+    it('sends the sql as a POST body', async () => {
       await collect(
-        client.stream({
+        streamClient.stream({ sql: 'SELECT sum(amount) FROM t', rowSchema })
+      );
+
+      expect(lastRequest().method).toBe('POST');
+      expect(lastRequest().body).toBe('SELECT sum(amount) FROM t');
+    });
+
+    it('sends the credentials as ClickHouse headers', async () => {
+      await collect(streamClient.stream({ sql: 'SELECT 1', rowSchema }));
+
+      expect(lastRequest().headers).toEqual(
+        expect.objectContaining({
+          'x-clickhouse-user': 'metering_rw',
+          'x-clickhouse-database': 'metering',
+          'x-clickhouse-key': 'secret-value',
+        })
+      );
+    });
+
+    it('overrides the configured settings with the per-call settings', async () => {
+      await collect(
+        streamClient.stream({
           sql: 'SELECT 1',
           rowSchema,
           settings: { max_execution_time: 900 },
         })
       );
 
-      const url = requestUrl();
-      expect(url.searchParams.get('max_execution_time')).toBe('900');
-      expect(url.searchParams.get('max_memory_usage')).toBe('111000');
-      expect(url.searchParams.get('default_format')).toBe('JSONEachRow');
+      const { searchParams } = lastRequest().url;
+      expect(searchParams.get('max_execution_time')).toBe('900');
+      expect(searchParams.get('max_memory_usage')).toBe('111000');
+      expect(searchParams.get('default_format')).toBe('JSONEachRow');
     });
 
     it('draws from the requested budget', async () => {
-      respondInChunks(['']);
       await collect(
-        client.stream({ sql: 'SELECT 1', rowSchema, budget: 'usageFallback' })
+        streamClient.stream({
+          sql: 'SELECT 1',
+          rowSchema,
+          budget: 'usageFallback',
+        })
       );
 
       await expect(
         collect(
-          client.stream({ sql: 'SELECT 1', rowSchema, budget: 'usageFallback' })
+          streamClient.stream({
+            sql: 'SELECT 1',
+            rowSchema,
+            budget: 'usageFallback',
+          })
         )
       ).rejects.toThrow(ClickHouseRateLimitError);
     });
 
     it('binds params as param_ search parameters', async () => {
-      respondInChunks(['']);
-
       await collect(
-        client.stream({ sql: 'SELECT 1', rowSchema, params: { slug: 'chat' } })
+        streamClient.stream({
+          sql: 'SELECT 1',
+          rowSchema,
+          params: { slug: 'chat' },
+        })
       );
 
-      expect(requestUrl().searchParams.get('param_slug')).toBe('chat');
+      expect(lastRequest().url.searchParams.get('param_slug')).toBe('chat');
     });
 
-    it('wraps a non-2xx response in ClickHouseError', async () => {
+    it('wraps a non-2xx response in ClickHouseError with the status and body', async () => {
       respondInChunks(['Code: 241. DB::Exception: memory limit'], 500);
 
+      const error = await collect(
+        streamClient.stream({ sql: 'SELECT 1', rowSchema })
+      ).catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(ClickHouseError);
+      expect(error).toHaveProperty(
+        'message',
+        'ClickHouse request failed: ClickHouse responded 500: Code: 241. DB::Exception: memory limit'
+      );
+    });
+
+    it('wraps a connection failure in ClickHouseError', async () => {
+      respond = (response) => response.socket?.destroy();
+
       await expect(
-        collect(client.stream({ sql: 'SELECT 1', rowSchema }))
+        collect(streamClient.stream({ sql: 'SELECT 1', rowSchema }))
       ).rejects.toThrow(ClickHouseError);
     });
 
-    it('wraps a fetch failure in ClickHouseError', async () => {
-      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+    it('wraps a timeout before the response arrives in ClickHouseError', async () => {
+      respond = () => undefined;
 
       await expect(
-        collect(client.stream({ sql: 'SELECT 1', rowSchema }))
+        collect(
+          streamClient.stream({ sql: 'SELECT 1', rowSchema, timeoutMs: 50 })
+        )
+      ).rejects.toThrow(ClickHouseError);
+    });
+
+    it('wraps a timeout while rows are streaming in ClickHouseError', async () => {
+      respond = (response) => {
+        response.writeHead(200);
+        response.write('{"subject":"a","usage":1}\n');
+      };
+
+      await expect(
+        collect(
+          streamClient.stream({ sql: 'SELECT 1', rowSchema, timeoutMs: 50 })
+        )
       ).rejects.toThrow(ClickHouseError);
     });
 
@@ -547,7 +657,7 @@ describe('ClickHouseClient', () => {
       respondInChunks(['{"subject":"a"}\n']);
 
       await expect(
-        collect(client.stream({ sql: 'SELECT 1', rowSchema }))
+        collect(streamClient.stream({ sql: 'SELECT 1', rowSchema }))
       ).rejects.toThrow(ClickHouseError);
     });
   });
