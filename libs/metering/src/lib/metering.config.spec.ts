@@ -126,6 +126,20 @@ describe('MeteringConfig', () => {
     expect(errors.map((error) => error.property)).toEqual(['redis']);
   });
 
+  it('repairs the usage counters after a Redis restart by default', () => {
+    const { config } = validateConfig(base);
+    expect(config.redis.repairOnRestart).toBe(true);
+  });
+
+  it('turns off the repair after a Redis restart when set to "false"', () => {
+    const { config, errors } = validateConfig({
+      ...base,
+      redis: { ...validRedis, repairOnRestart: 'false' },
+    });
+    expect(errors).toHaveLength(0);
+    expect(config.redis.repairOnRestart).toBe(false);
+  });
+
   it('allows a clickhouse config with no password', () => {
     const { config, errors } = validateConfig({
       ...base,
