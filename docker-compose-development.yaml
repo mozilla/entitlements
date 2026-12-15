@@ -43,6 +43,8 @@ services:
     depends_on:
       clickhouse-migrate:
         condition: service_completed_successfully
+      postgres-migrate:
+        condition: service_completed_successfully
       firebase:
         condition: service_healthy
       redis:
@@ -73,6 +75,8 @@ services:
     depends_on:
       clickhouse-migrate:
         condition: service_completed_successfully
+      postgres-migrate:
+        condition: service_completed_successfully
       firebase:
         condition: service_healthy
       redis:
@@ -101,6 +105,34 @@ services:
     depends_on:
       clickhouse:
         condition: service_healthy
+
+  postgres-migrate:
+    <<: *app
+    command: sh -c 'node libs/shared/db/postgres/migrations/migrate.mjs && POSTGRES_CONFIG__DATABASE=entitlements_test node libs/shared/db/postgres/migrations/migrate.mjs'
+    environment:
+      POSTGRES_MIGRATE_CREATE_DATABASE: 'true'
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: entitlements
+      POSTGRES_PASSWORD: local_entitlements_dev
+      POSTGRES_DB: entitlements
+      TZ: UTC
+    ports:
+      - '5433:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'entitlements', '-d', 'entitlements']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    stop_grace_period: 5s
 
   clickhouse:
     image: clickhouse/clickhouse-server:25.12.3-alpine
@@ -151,3 +183,4 @@ services:
 
 volumes:
   clickhouse-data:
+  postgres-data:

@@ -38,6 +38,7 @@ RUN pnpm install --frozen-lockfile --prod
 
 COPY --from=build --chown=node:node /app/dist dist
 COPY --chown=node:node libs/metering/migrations/clickhouse libs/metering/migrations/clickhouse
+COPY --chown=node:node libs/shared/db/postgres/migrations libs/shared/db/postgres/migrations
 
 ARG APP_VERSION=unknown
 ENV APP_VERSION=$APP_VERSION

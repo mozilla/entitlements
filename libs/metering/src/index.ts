@@ -59,3 +59,9 @@ export * from './lib/usage-grants.manager';
 export * from './lib/usage-grants.metrics';
 export * from './lib/usage-grants.schema';
 export * from './lib/usage-grants.service';
+
+export * from './lib/window-anchors.controller';
+export * from './lib/window-anchors.manager';
+export * from './lib/window-anchors.repository';
+export * from './lib/window-anchors.schema';
+export * from './lib/window-anchors.service';

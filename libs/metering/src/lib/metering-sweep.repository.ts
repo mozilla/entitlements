@@ -18,6 +18,7 @@ import {
 import type {
   AdvanceWatermarkParams,
   FindActiveMetersParams,
+  FindAnchoredCandidatesParams,
   FindNewSessionStartsParams,
   FindSessionCandidatesParams,
   FindSessionUsageParams,
@@ -147,6 +148,36 @@ WHERE client_id = {clientId:String}
 GROUP BY subject
 HAVING usage >= {minUsage:Float64}`;
 
+const FIND_ANCHORED_CANDIDATES_SQL = `
+WITH windows AS
+(
+    SELECT
+        tupleElement(subject_window, 1) AS subject,
+        tupleElement(subject_window, 2) AS window_start,
+        tupleElement(subject_window, 3) AS window_end
+    FROM
+    (
+        SELECT arrayJoin(
+            arrayZip(
+                {subjects:Array(String)},
+                {windowStarts:Array(DateTime64(3, 'UTC'))},
+                {windowEnds:Array(DateTime64(3, 'UTC'))}
+            )
+        ) AS subject_window
+    )
+)
+SELECT e.subject AS subject, sum(e.amount) AS usage
+FROM ${EVENTS_TABLE} AS e
+INNER JOIN windows AS w ON e.subject = w.subject
+WHERE e.client_id = {clientId:String}
+  AND e.slug = {slug:String}
+  AND e.subject IN {subjects:Array(String)}
+  AND e.event_time >= {earliestWindowStart:DateTime64(3, 'UTC')}
+  AND e.event_time >= w.window_start
+  AND e.event_time < w.window_end
+GROUP BY e.subject
+HAVING usage >= {minUsage:Float64}`;
+
 const FIND_SESSION_CANDIDATES_SQL = `
 WITH open_sessions AS
 (
@@ -254,6 +285,32 @@ export class MeteringSweepRepository {
         ingestedSince: toClickHouseDateTime(params.ingestedSince),
         ingestedUntil: toClickHouseDateTime(params.ingestedUntil),
         eventTimeFloor: toClickHouseDateTime(params.eventTimeFloor),
+        minUsage: params.minUsage,
+      },
+    });
+  }
+
+  async findAnchoredCandidates(
+    params: FindAnchoredCandidatesParams
+  ): Promise<SweepCandidate[]> {
+    return this.clickHouseClient.query({
+      sql: FIND_ANCHORED_CANDIDATES_SQL,
+      rowSchema: candidateRowSchema,
+      params: {
+        clientId: params.clientId,
+        slug: params.slug,
+        subjects: toClickHouseStringArray(
+          params.windows.map((window) => window.subject)
+        ),
+        windowStarts: toClickHouseStringArray(
+          params.windows.map((window) =>
+            toClickHouseDateTime(window.windowStart)
+          )
+        ),
+        windowEnds: toClickHouseStringArray(
+          params.windows.map((window) => toClickHouseDateTime(window.windowEnd))
+        ),
+        earliestWindowStart: toClickHouseDateTime(params.earliestWindowStart),
         minUsage: params.minUsage,
       },
     });

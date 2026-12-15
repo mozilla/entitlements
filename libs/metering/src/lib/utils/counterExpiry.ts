@@ -11,7 +11,10 @@ import {
 } from '../metering.constants';
 import { startOfNextUtcMonth, startOfUtcDay } from './usageBuckets';
 
+/** How long a calendar window can still read a month's day counters after that month ends. */
 const LONGEST_CALENDAR_OVERLAP_MS = 8 * DAY_MS;
+/** How long an anchored window can still read a month's day counters after that month ends. */
+const LONGEST_ANCHORED_OVERLAP_MS = 32 * DAY_MS;
 
 function toSeconds(timeMs: number): number {
   return Math.ceil(timeMs / 1000);
@@ -22,11 +25,20 @@ export function dayCountersExpireAt(
   window: Exclude<MeteringWindow, { kind: 'session' }>
 ): number {
   const monthEndMs = startOfNextUtcMonth(time).getTime();
-  const keepForMs =
-    window.kind === 'sliding'
-      ? window.durationMs + DAY_MS
-      : LONGEST_CALENDAR_OVERLAP_MS;
-  return toSeconds(monthEndMs + keepForMs);
+  return toSeconds(monthEndMs + keepCountersForMs(window));
+}
+
+function keepCountersForMs(
+  window: Exclude<MeteringWindow, { kind: 'session' }>
+): number {
+  switch (window.kind) {
+    case 'sliding':
+      return window.durationMs + DAY_MS;
+    case 'anchored':
+      return LONGEST_ANCHORED_OVERLAP_MS;
+    case 'calendar':
+      return LONGEST_CALENDAR_OVERLAP_MS;
+  }
 }
 
 export function hourCountersExpireAt(time: Date, durationMs: number): number {

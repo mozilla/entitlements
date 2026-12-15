@@ -1015,6 +1015,7 @@ export enum Enum_Iap_Interval {
 }
 
 export enum Enum_Meter_Windowkind {
+  Anchored = 'anchored',
   Calendar = 'calendar',
   Session = 'session',
   Sliding = 'sliding'

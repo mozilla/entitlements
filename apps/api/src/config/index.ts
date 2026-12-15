@@ -10,7 +10,9 @@ import type { LogLevel } from '@nestjs/common';
 
 import { MeteringConfig } from '@entitlements/metering';
 import { StrapiClientConfig } from '@entitlements/shared/cms';
+import { stringToBoolean } from '@entitlements/shared/config';
 import { FirestoreConfig } from '@entitlements/shared/db/firestore';
+import { PostgresConfig } from '@entitlements/shared/db/postgres';
 import { PrometheusConfig } from '@entitlements/shared/metrics/prometheus';
 import { StatsDConfig } from '@entitlements/shared/metrics/statsd';
 import { SentryConfig } from './sentry.config';
@@ -30,6 +32,11 @@ export class RootConfig {
   @ValidateNested()
   @IsDefined()
   public readonly firestoreConfig!: Partial<FirestoreConfig>;
+
+  @Type(() => PostgresConfig)
+  @ValidateNested()
+  @IsDefined()
+  public readonly postgresConfig!: Partial<PostgresConfig>;
 
   @Type(() => StatsDConfig)
   @ValidateNested()
@@ -55,11 +62,7 @@ export class RootConfig {
   @IsDefined()
   public readonly meteringConfig!: Partial<MeteringConfig>;
 
-  @Transform(({ value }) => {
-    if (value === 'true' || value === true) return true;
-    if (value === 'false' || value === false) return false;
-    return value;
-  })
+  @Transform(stringToBoolean)
   @IsBoolean()
   @IsDefined()
   public readonly swaggerUi!: boolean;

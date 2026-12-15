@@ -13,6 +13,7 @@ export const METERING_WINDOW_KINDS = [
   'calendar',
   'sliding',
   'session',
+  'anchored',
 ] as const;
 export type MeteringWindowKind = (typeof METERING_WINDOW_KINDS)[number];
 
@@ -24,7 +25,8 @@ export const METERING_SLIDING_WINDOW_STEP_MINUTES = 60;
 export type MeteringWindow =
   | { kind: 'calendar'; period: MeteringCalendarPeriod }
   | { kind: 'sliding'; durationMs: number }
-  | { kind: 'session'; durationMs: number };
+  | { kind: 'session'; durationMs: number }
+  | { kind: 'anchored' };
 
 export interface StrapiMeterWebhook {
   url: string;

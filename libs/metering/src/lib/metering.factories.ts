@@ -12,12 +12,20 @@ import type {
   UsageQueryParams,
   UsageQueryResponse,
 } from './metering.schema';
-import type { MeteringEventInput, SweepCandidate } from './metering.types';
+import type {
+  MeteringEventInput,
+  SweepCandidate,
+  WindowAnchorRecord,
+} from './metering.types';
 import type { UsageGrantRecord } from './usage-grants.repository';
 import type {
   CreateUsageGrantRequest,
   UsageGrant,
 } from './usage-grants.schema';
+import type {
+  SetWindowAnchorRequest,
+  WindowAnchor,
+} from './window-anchors.schema';
 import { hashEventId } from './utils/hashEventId';
 
 export const IngestUsageRequestFactory = (
@@ -84,6 +92,7 @@ export const UsageQueryResponseFactory = (
   unit: 'tokens',
   windowStart: new Date('2026-05-01T00:00:00.000Z').toISOString(),
   windowEnd: new Date('2026-06-01T00:00:00.000Z').toISOString(),
+  anchorDate: null,
   ...override,
 });
 
@@ -121,6 +130,34 @@ export const UsageGrantFactory = (
   createdAt: new Date('2026-05-01T00:00:00.000Z').toISOString(),
   expiresAt: null,
   active: true,
+  ...override,
+});
+
+export const SetWindowAnchorRequestFactory = (
+  override?: Partial<SetWindowAnchorRequest>
+): SetWindowAnchorRequest => ({
+  anchorDate: '2026-02-10',
+  ...override,
+});
+
+export const WindowAnchorRecordFactory = (
+  override?: Partial<WindowAnchorRecord>
+): WindowAnchorRecord => ({
+  clientId: faker.string.uuid(),
+  slug: faker.lorem.slug(),
+  subject: faker.string.uuid(),
+  anchorDate: new Date('2026-02-10T00:00:00.000Z'),
+  updatedAt: new Date('2026-05-15T12:00:00.000Z'),
+  ...override,
+});
+
+export const WindowAnchorFactory = (
+  override?: Partial<WindowAnchor>
+): WindowAnchor => ({
+  subject: faker.string.uuid(),
+  slug: faker.lorem.slug(),
+  anchorDate: '2026-02-10',
+  updatedAt: new Date('2026-05-15T12:00:00.000Z').toISOString(),
   ...override,
 });
 

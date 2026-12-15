@@ -25,7 +25,7 @@ async function bootstrap() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Entitlements API')
-    .setDescription('API for metering usage and usage grants')
+    .setDescription('API for metering usage, usage grants, and window anchors')
     .setVersion('1.0')
     .addBearerAuth()
     .build();

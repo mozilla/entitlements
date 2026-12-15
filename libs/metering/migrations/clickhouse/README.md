@@ -4,7 +4,6 @@ Numbered SQL files, applied in order:
 
 - Don't edit a file once it has shipped. To undo a change, add a new file that reverses it.
 - Every statement must be safe to run twice (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`), so a failed run can just be retried.
-- One change per file.
 - Bump `target-patch.json` in the same PR as the new file.
 
 ## Running
