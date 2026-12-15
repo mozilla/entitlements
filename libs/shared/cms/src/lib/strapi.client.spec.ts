@@ -172,5 +172,11 @@ describe('StrapiClient', () => {
         remoteCacheClient
       );
     });
+
+    it('does not store empty results in the remote cache', () => {
+      const isCacheable = jest.mocked(Cacheable).mock.calls[1][0]?.isCacheable;
+
+      expect(isCacheable?.({ meters: [] }, [])).toBe(false);
+    });
   });
 });

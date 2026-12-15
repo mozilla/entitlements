@@ -36,3 +36,12 @@ export const cacheKeyForQuery = function <
     .digest('hex');
   return `${CMS_QUERY_CACHE_KEY}:${queryHash}:${variableHash}`;
 };
+
+export function hasQueryResults(result: unknown): boolean {
+  if (typeof result !== 'object' || result === null) {
+    return false;
+  }
+  return Object.values(result).some(
+    (value) => !Array.isArray(value) || value.length > 0
+  );
+}

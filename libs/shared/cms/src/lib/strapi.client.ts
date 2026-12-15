@@ -21,7 +21,7 @@ import {
   StaleWhileRevalidateWithFallbackStrategy,
 } from '@entitlements/shared/db/type-cacheable';
 import { StrapiQueryError } from './cms.error';
-import { cacheKeyForQuery, CMS_QUERY_CACHE_KEY } from './util';
+import { cacheKeyForQuery, CMS_QUERY_CACHE_KEY, hasQueryResults } from './util';
 import { StrapiClientConfig } from './strapi.client.config';
 
 const DEFAULT_FIRESTORE_OFFLINE_CACHE_TTL_SECONDS = 604800; // 604800 seconds is 7 days.
@@ -135,6 +135,7 @@ export class StrapiClient {
     ttlSeconds: (_, context: StrapiClient) =>
       context.strapiClientConfig.firestoreOfflineCacheTTL ||
       DEFAULT_FIRESTORE_OFFLINE_CACHE_TTL_SECONDS,
+    isCacheable: (value) => hasQueryResults(value),
     client: (_, context: StrapiClient) => context.remoteCacheAdapter,
   })
   async query<Result, Variables extends OperationVariables>(
