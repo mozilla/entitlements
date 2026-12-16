@@ -8,7 +8,7 @@ This is an [Nx](https://nx.dev) monorepo using pnpm and NestJS.
 
 | App                   | Port | Purpose                                                                                              |
 | --------------------- | ---- | ---------------------------------------------------------------------------------------------------- |
-| `api`                 | 3037 | Usage ingest and query, usage grants, heartbeat, version, and Swagger.                               |
+| `api`                 | 3037 | Usage ingest and query, usage grants, window anchors, heartbeat, version, and Swagger.               |
 | `metering-subscriber` | 3038 | Consumes usage events from Pub/Sub, dedupes and counts them in Redis, and writes them to ClickHouse. |
 | `metering-sweep`      | 3039 | Rebuilds Redis usage counters if needed and dispatches threshold webhooks, every minute.             |
 | `metering-metrics`    | 3040 | Sends usage gauges for every swept meter to StatsD and Prometheus, every 5 minutes.                  |
@@ -35,14 +35,14 @@ pnpm install
 ./dev.sh up
 ```
 
-`./dev.sh up` builds the dev image and starts ClickHouse, Redis, and the Firebase emulators for Firestore and Pub/Sub. It then runs the ClickHouse migrations and starts all four apps with watch-mode rebuilds.
+`./dev.sh up` builds the dev image and starts ClickHouse, Postgres, Redis, and the Firebase emulators for Firestore and Pub/Sub. It then runs the ClickHouse and Postgres migrations and starts all four apps with watch-mode rebuilds.
 
 Run `./dev.sh` with no arguments to list every command. The common ones:
 
 ```sh
 ./dev.sh logs-apps   # follow app logs
 ./dev.sh infra       # infrastructure only, for integration tests
-./dev.sh migrate     # rerun ClickHouse migrations
+./dev.sh migrate     # rerun ClickHouse and Postgres migrations
 ./dev.sh down        # stop and remove containers
 ```
 
@@ -86,6 +86,7 @@ docker run entitlements node dist/apps/metering-subscriber/main.js
 docker run entitlements node dist/apps/metering-sweep/main.js
 docker run entitlements node dist/apps/metering-metrics/main.js
 docker run entitlements node libs/metering/migrations/clickhouse/migrate.mjs
+docker run entitlements node libs/shared/db/postgres/migrations/migrate.mjs
 ```
 
 ## Commits and releases

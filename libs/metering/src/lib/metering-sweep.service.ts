@@ -36,12 +36,17 @@ import { MeteringSweepManager } from './metering-sweep.manager';
 import { MeteringWebhookManager } from './metering-webhook.manager';
 import { UsageCountersManager } from './usage-counters.manager';
 import { UsageGrantsManager } from './usage-grants.manager';
+import { WindowAnchorsManager } from './window-anchors.manager';
 import { chunk } from './utils/chunk';
 import { computeThresholdsMet } from './utils/computeThresholdsMet';
 import { computeWindowId } from './utils/computeWindowId';
 import { sessionExpireAt } from './utils/counterExpiry';
 import { notificationKey } from './utils/notificationKey';
-import { isSessionOpen, resolveWindow } from './utils/resolveWindow';
+import {
+  earliestWindowStart,
+  isSessionOpen,
+  resolveWindow,
+} from './utils/resolveWindow';
 import { shouldNotify } from './utils/shouldNotify';
 
 interface IngestRange {
@@ -54,7 +59,7 @@ interface SweepContext {
   meter: StrapiMeter;
   thresholds: number[];
   lastSent: Map<string, SentNotification>;
-  sessionStarts: Map<string, Date>;
+  sessionStartsOrAnchorDates: Map<string, Date>;
   now: Date;
 }
 
@@ -83,6 +88,7 @@ export class MeteringSweepService {
     private readonly meteringWebhookManager: MeteringWebhookManager,
     private readonly usageGrantsManager: UsageGrantsManager,
     private readonly usageCountersManager: UsageCountersManager,
+    private readonly windowAnchorsManager: WindowAnchorsManager,
     @Inject(StatsDService) private readonly statsd: StatsD,
     private readonly metrics: SweepMetrics,
     @Inject(Logger) private readonly logger: LoggerService
@@ -223,7 +229,7 @@ export class MeteringSweepService {
     const totals: SweepTotals = { candidates: 0, dispatched: 0 };
     while (watermark < now) {
       const range = this.nextSlice(watermark, now);
-      const candidates = await this.findWindowCandidates(
+      const candidates = await this.findSliceCandidates(
         params,
         meter,
         thresholds,
@@ -334,12 +340,30 @@ export class MeteringSweepService {
     };
   }
 
+  private async findSliceCandidates(
+    params: MeterKey,
+    meter: StrapiMeter,
+    thresholds: number[],
+    range: IngestRange,
+    now: Date
+  ): Promise<SweepCandidate[]> {
+    return meter.window.kind === 'anchored'
+      ? this.findAnchoredCandidates(params, meter, thresholds, range, now)
+      : this.findWindowCandidates(params, meter, thresholds, range, now);
+  }
+
+  private minCandidateUsage(meter: StrapiMeter, thresholds: number[]): number {
+    return (Math.min(...thresholds) / 100) * meter.limit;
+  }
+
+  private eventTimeFloor(range: IngestRange): Date {
+    return new Date(range.ingestedSince.getTime() - MAX_TIMESTAMP_PAST_MS);
+  }
+
   private catchUpFloor(meter: StrapiMeter, now: Date): Date {
-    const windowStart =
-      meter.window.kind === 'session'
-        ? new Date(now.getTime() - meter.window.durationMs)
-        : resolveWindow(meter.window, now).windowStart;
-    return new Date(windowStart.getTime() - MAX_TIMESTAMP_FUTURE_MS);
+    return new Date(
+      earliestWindowStart(meter.window, now).getTime() - MAX_TIMESTAMP_FUTURE_MS
+    );
   }
 
   private nextSlice(watermark: Date, now: Date): IngestRange {
@@ -392,11 +416,9 @@ export class MeteringSweepService {
     }
 
     const subjects = candidates.map((candidate) => candidate.subject);
-    const [lastSent, sessionStarts] = await Promise.all([
+    const [lastSent, sessionStartsOrAnchorDates] = await Promise.all([
       this.meteringSweepManager.findLastNotifications({ ...params, subjects }),
-      meter.window.kind === 'session'
-        ? this.meteringSweepManager.findSessionStarts({ ...params, subjects })
-        : Promise.resolve(new Map<string, Date>()),
+      this.findSessionStartsOrAnchorDates(params, meter, candidates),
     ]);
 
     const context: SweepContext = {
@@ -404,7 +426,7 @@ export class MeteringSweepService {
       meter,
       thresholds,
       lastSent,
-      sessionStarts,
+      sessionStartsOrAnchorDates,
       now,
     };
 
@@ -420,6 +442,32 @@ export class MeteringSweepService {
     }
 
     return { candidates: candidates.length, dispatched, failed };
+  }
+
+  private async findSessionStartsOrAnchorDates(
+    params: MeterKey,
+    meter: StrapiMeter,
+    candidates: SweepCandidate[]
+  ): Promise<Map<string, Date>> {
+    switch (meter.window.kind) {
+      case 'session':
+        return this.meteringSweepManager.findSessionStarts({
+          ...params,
+          subjects: candidates.map((candidate) => candidate.subject),
+        });
+      case 'anchored': {
+        const anchorDates = new Map<string, Date>();
+        for (const { subject, anchorDate } of candidates) {
+          if (anchorDate) {
+            anchorDates.set(subject, anchorDate);
+          }
+        }
+        return anchorDates;
+      }
+      case 'calendar':
+      case 'sliding':
+        return new Map();
+    }
   }
 
   private async processBatch(
@@ -559,10 +607,51 @@ export class MeteringSweepService {
       ...range,
       from: windowStart,
       to: windowEnd,
-      eventTimeFloor: new Date(
-        range.ingestedSince.getTime() - MAX_TIMESTAMP_PAST_MS
-      ),
-      minUsage: (Math.min(...thresholds) / 100) * meter.limit,
+      eventTimeFloor: this.eventTimeFloor(range),
+      minUsage: this.minCandidateUsage(meter, thresholds),
+    });
+  }
+
+  private async findAnchoredCandidates(
+    params: MeterKey,
+    meter: StrapiMeter,
+    thresholds: number[],
+    range: IngestRange,
+    now: Date
+  ): Promise<SweepCandidate[]> {
+    const earliestAnchoredWindowStart = earliestWindowStart(meter.window, now);
+    const minUsage = this.minCandidateUsage(meter, thresholds);
+    const usageSinceEarliestWindow =
+      await this.meteringSweepManager.findWindowCandidates({
+        ...params,
+        ...range,
+        from: earliestAnchoredWindowStart,
+        to: new Date(now.getTime() + MAX_TIMESTAMP_FUTURE_MS),
+        eventTimeFloor: this.eventTimeFloor(range),
+        minUsage,
+      });
+    if (usageSinceEarliestWindow.length === 0) {
+      return [];
+    }
+    const subjects = usageSinceEarliestWindow.map(
+      (candidate) => candidate.subject
+    );
+    const anchors = await this.windowAnchorsManager.findAnchors({
+      ...params,
+      subjects,
+    });
+    const candidates = await this.meteringSweepManager.findAnchoredCandidates({
+      ...params,
+      windows: subjects.map((subject) => ({
+        subject,
+        ...resolveWindow(meter.window, now, anchors.get(subject)?.anchorDate),
+      })),
+      earliestWindowStart: earliestAnchoredWindowStart,
+      minUsage,
+    });
+    return candidates.map((candidate) => {
+      const anchorDate = anchors.get(candidate.subject)?.anchorDate;
+      return anchorDate ? { ...candidate, anchorDate } : candidate;
     });
   }
 
@@ -579,7 +668,7 @@ export class MeteringSweepService {
       ...params,
       expiredBefore: new Date(now.getTime() - meter.window.durationMs),
       to: now,
-      minUsage: (Math.min(...thresholds) / 100) * meter.limit,
+      minUsage: this.minCandidateUsage(meter, thresholds),
     });
   }
 
@@ -592,7 +681,7 @@ export class MeteringSweepService {
     const { windowStart, windowEnd } = resolveWindow(
       meter.window,
       now,
-      context.sessionStarts.get(candidate.subject)
+      context.sessionStartsOrAnchorDates.get(candidate.subject)
     );
     const windowId = computeWindowId(meter.window, windowStart);
     const isDue = (threshold: number, webhook: StrapiMeterWebhook): boolean =>

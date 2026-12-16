@@ -15,5 +15,7 @@ export function computeWindowId(
       return `calendar:${window.period}:${windowStart.toISOString()}`;
     case 'session':
       return `session:${windowStart.toISOString()}`;
+    case 'anchored':
+      return `anchored:${windowStart.toISOString()}`;
   }
 }

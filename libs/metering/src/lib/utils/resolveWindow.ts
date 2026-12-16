@@ -8,6 +8,8 @@ import type {
 } from '@entitlements/shared/cms';
 
 import { HOUR_MS } from '../metering.constants';
+import { addMonthsClamped } from './addMonthsClamped';
+import { startOfUtcDay } from './usageBuckets';
 
 export interface MeteringWindowBounds {
   windowStart: Date;
@@ -17,7 +19,7 @@ export interface MeteringWindowBounds {
 export function resolveWindow(
   window: MeteringWindow,
   now: Date,
-  sessionStart?: Date
+  sessionStartOrAnchorDate?: Date
 ): MeteringWindowBounds {
   switch (window.kind) {
     case 'calendar':
@@ -25,7 +27,15 @@ export function resolveWindow(
     case 'sliding':
       return resolveSlidingWindow(window.durationMs, now);
     case 'session':
-      return resolveSessionWindow(window.durationMs, now, sessionStart);
+      return resolveSessionWindow(
+        window.durationMs,
+        now,
+        sessionStartOrAnchorDate
+      );
+    case 'anchored':
+      return sessionStartOrAnchorDate
+        ? resolveAnchoredWindow(now, sessionStartOrAnchorDate)
+        : resolveMonthlyWindow(now);
   }
 }
 
@@ -49,6 +59,33 @@ export function isSessionOpen(
     sessionStart !== undefined &&
     sessionStart.getTime() + durationMs > now.getTime()
   );
+}
+
+export function earliestWindowStart(window: MeteringWindow, now: Date): Date {
+  switch (window.kind) {
+    case 'session':
+      return new Date(now.getTime() - window.durationMs);
+    case 'anchored':
+      return addMonthsClamped(startOfUtcDay(now), -1);
+    case 'calendar':
+    case 'sliding':
+      return resolveWindow(window, now).windowStart;
+  }
+}
+
+function resolveAnchoredWindow(now: Date, anchor: Date): MeteringWindowBounds {
+  const anchorDay = startOfUtcDay(anchor);
+  let months =
+    (now.getUTCFullYear() - anchorDay.getUTCFullYear()) * 12 +
+    now.getUTCMonth() -
+    anchorDay.getUTCMonth();
+  if (addMonthsClamped(anchorDay, months) > now) {
+    months -= 1;
+  }
+  return {
+    windowStart: addMonthsClamped(anchorDay, months),
+    windowEnd: addMonthsClamped(anchorDay, months + 1),
+  };
 }
 
 function resolveSessionWindow(
@@ -81,9 +118,7 @@ function resolveCalendarWindow(
 }
 
 function resolveDailyWindow(now: Date): MeteringWindowBounds {
-  const windowStart = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  );
+  const windowStart = startOfUtcDay(now);
   const windowEnd = new Date(windowStart);
   windowEnd.setUTCDate(windowEnd.getUTCDate() + 1);
   return { windowStart, windowEnd };
@@ -92,9 +127,7 @@ function resolveDailyWindow(now: Date): MeteringWindowBounds {
 function resolveWeeklyWindow(now: Date): MeteringWindowBounds {
   const dayOfWeek = now.getUTCDay();
   const daysSinceMonday = (dayOfWeek + 6) % 7;
-  const windowStart = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  );
+  const windowStart = startOfUtcDay(now);
   windowStart.setUTCDate(windowStart.getUTCDate() - daysSinceMonday);
   const windowEnd = new Date(windowStart);
   windowEnd.setUTCDate(windowEnd.getUTCDate() + 7);

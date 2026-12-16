@@ -31,12 +31,15 @@ import {
   UsageRefillRepository,
   UsageRefillService,
   WebhookMetrics,
+  WindowAnchorsManager,
+  WindowAnchorsRepository,
 } from '@entitlements/metering';
 import {
   MeteringConfigurationManager,
   StrapiClient,
 } from '@entitlements/shared/cms';
 import { FirestoreProvider } from '@entitlements/shared/db/firestore';
+import { POSTGRES_DATABASE_PROVIDERS } from '@entitlements/shared/db/postgres';
 import { RedisLockStore } from '@entitlements/shared/locks';
 import {
   PrometheusRegistryProvider,
@@ -70,6 +73,7 @@ import { AppService } from './app.service';
     ClickHouseClient,
     ClickHouseRateLimitersProvider,
     FirestoreProvider,
+    ...POSTGRES_DATABASE_PROVIDERS,
     MeteringConfigurationManager,
     MeteringFirestoreProvider,
     MeteringLockRedisClientProvider,
@@ -96,6 +100,8 @@ import { AppService } from './app.service';
     UsageRefillManager,
     UsageRefillRepository,
     UsageRefillService,
+    WindowAnchorsManager,
+    WindowAnchorsRepository,
   ],
 })
 export class AppModule implements OnApplicationShutdown {

@@ -1,0 +1,41 @@
+{
+  "name": "shared-db-postgres",
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/shared/db/postgres/src",
+  "projectType": "library",
+  "tags": ["scope:lib"],
+  "targets": {
+    "migrate-postgres": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node libs/shared/db/postgres/migrations/migrate.mjs"
+      }
+    },
+    "lint": {
+      "executor": "@nx/eslint:lint",
+      "outputs": ["{options.outputFile}"],
+      "options": {
+        "lintFilePatterns": [
+          "libs/shared/db/postgres/**/*.ts",
+          "libs/shared/db/postgres/package.json"
+        ]
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "tsc --noEmit -p libs/shared/db/postgres/tsconfig.lib.json",
+          "tsc --noEmit -p libs/shared/db/postgres/tsconfig.spec.json"
+        ]
+      }
+    },
+    "test-unit": {
+      "executor": "@nx/jest:jest",
+      "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
+      "options": {
+        "jestConfig": "libs/shared/db/postgres/jest.config.ts"
+      }
+    }
+  }
+}

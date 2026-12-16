@@ -15,10 +15,12 @@ import {
   type StatsD,
 } from '@entitlements/shared/metrics/statsd';
 import { PrometheusRegistry } from '@entitlements/shared/metrics/prometheus';
+import { PostgresError } from '@entitlements/shared/db/postgres';
 
 import {
   IngestUsageRequestFactory,
   UsageQueryParamsFactory,
+  WindowAnchorRecordFactory,
 } from './metering.factories';
 import { MeteringEventsManager } from './metering-events.manager';
 import { MeteringPublisherManager } from './metering-publisher.manager';
@@ -34,6 +36,7 @@ import { UsageMetrics } from './usage.metrics';
 import { UsageCountersManager } from './usage-counters.manager';
 import { UsageGrantsManager } from './usage-grants.manager';
 import { UsageService } from './usage.service';
+import { WindowAnchorsManager } from './window-anchors.manager';
 import { incrementedMetricValues } from '../testing';
 
 const CLIENT_ID = 'vpn';
@@ -59,6 +62,9 @@ describe('UsageService', () => {
   let usageGrantsManager: jest.Mocked<
     Pick<UsageGrantsManager, 'getActiveGrantedAmount'>
   >;
+  let windowAnchorsManager: jest.Mocked<
+    Pick<WindowAnchorsManager, 'findAnchor'>
+  >;
   let statsd: jest.Mocked<Pick<StatsD, 'increment'>>;
   let registry: Registry;
   let logger: jest.Mocked<Pick<LoggerService, 'error'>>;
@@ -81,6 +87,9 @@ describe('UsageService', () => {
     usageGrantsManager = {
       getActiveGrantedAmount: jest.fn().mockResolvedValue(0),
     };
+    windowAnchorsManager = {
+      findAnchor: jest.fn().mockResolvedValue(null),
+    };
     statsd = { increment: jest.fn() };
     logger = { error: jest.fn() };
 
@@ -99,6 +108,7 @@ describe('UsageService', () => {
         { provide: MeteringSweepManager, useValue: meteringSweepManager },
         { provide: UsageCountersManager, useValue: usageCountersManager },
         { provide: UsageGrantsManager, useValue: usageGrantsManager },
+        { provide: WindowAnchorsManager, useValue: windowAnchorsManager },
         { provide: StatsDService, useValue: statsd },
         { provide: PrometheusRegistry, useValue: registry },
         UsageMetrics,
@@ -269,6 +279,7 @@ describe('UsageService', () => {
           unit: 'tokens',
           windowStart: '2026-05-01T00:00:00.000Z',
           windowEnd: '2026-06-01T00:00:00.000Z',
+          anchorDate: null,
         });
       });
 
@@ -282,7 +293,8 @@ describe('UsageService', () => {
         expect(usageCountersManager.findWindowUsage).toHaveBeenCalledWith(
           { clientId: 'relay', slug: params.slug, subject: params.subject },
           meter.window,
-          NOW
+          NOW,
+          undefined
         );
       });
 
@@ -380,6 +392,19 @@ describe('UsageService', () => {
           to: MONTHLY_WINDOW.windowEnd,
         });
         expect(result.usage).toBe(250);
+      });
+
+      it('returns a null anchor date for a meter that is not anchored', async () => {
+        const meter = monthlyMeter();
+        meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
+
+        const result = await usageService.queryUsage(
+          CLIENT_ID,
+          UsageQueryParamsFactory({ slug: meter.slug }),
+          NOW
+        );
+
+        expect(result.anchorDate).toBeNull();
       });
 
       it('counts the ClickHouse read in the source metric', async () => {
@@ -496,6 +521,19 @@ describe('UsageService', () => {
         expect(meteringSweepManager.findSessionStarts).not.toHaveBeenCalled();
       });
 
+      it('does not look up anchors for a calendar meter', async () => {
+        const meter = monthlyMeter();
+        meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
+
+        await usageService.queryUsage(
+          CLIENT_ID,
+          UsageQueryParamsFactory({ slug: meter.slug }),
+          NOW
+        );
+
+        expect(windowAnchorsManager.findAnchor).not.toHaveBeenCalled();
+      });
+
       it('propagates a ClickHouse failure such as the fallback rate limit', async () => {
         const meter = monthlyMeter();
         meteringConfigurationManager.getMeterBySlug.mockResolvedValue(meter);
@@ -510,6 +548,193 @@ describe('UsageService', () => {
             NOW
           )
         ).rejects.toThrow(ClickHouseRateLimitError);
+      });
+    });
+
+    describe('for an anchored meter', () => {
+      const ANCHORED_METER = StrapiMeterFactory({
+        window: { kind: 'anchored' },
+      });
+      const ANCHOR = new Date('2026-02-10T00:00:00.000Z');
+
+      beforeEach(() => {
+        meteringConfigurationManager.getMeterBySlug.mockResolvedValue(
+          ANCHORED_METER
+        );
+      });
+
+      it('looks up the anchor for the authenticated client, meter, and subject', async () => {
+        const params = UsageQueryParamsFactory({ slug: ANCHORED_METER.slug });
+
+        await usageService.queryUsage(CLIENT_ID, params, NOW);
+
+        expect(windowAnchorsManager.findAnchor).toHaveBeenCalledWith({
+          clientId: CLIENT_ID,
+          slug: params.slug,
+          subject: params.subject,
+        });
+      });
+
+      it('reads the Redis counters for the window the subject’s anchor puts now in', async () => {
+        const params = UsageQueryParamsFactory({ slug: ANCHORED_METER.slug });
+        windowAnchorsManager.findAnchor.mockResolvedValue(
+          WindowAnchorRecordFactory({ anchorDate: ANCHOR })
+        );
+
+        await usageService.queryUsage(CLIENT_ID, params, NOW);
+
+        expect(usageCountersManager.findWindowUsage).toHaveBeenCalledWith(
+          { clientId: CLIENT_ID, slug: params.slug, subject: params.subject },
+          ANCHORED_METER.window,
+          NOW,
+          ANCHOR
+        );
+      });
+
+      it('reads the Redis counters without an anchor when the subject has none', async () => {
+        const params = UsageQueryParamsFactory({ slug: ANCHORED_METER.slug });
+
+        await usageService.queryUsage(CLIENT_ID, params, NOW);
+
+        expect(usageCountersManager.findWindowUsage).toHaveBeenCalledWith(
+          { clientId: CLIENT_ID, slug: params.slug, subject: params.subject },
+          ANCHORED_METER.window,
+          NOW,
+          undefined
+        );
+      });
+
+      it('returns the usage counted in Redis and the subject’s anchor date', async () => {
+        windowAnchorsManager.findAnchor.mockResolvedValue(
+          WindowAnchorRecordFactory({ anchorDate: ANCHOR })
+        );
+        usageCountersManager.findWindowUsage.mockResolvedValue({
+          windowStart: new Date('2026-05-10T00:00:00.000Z'),
+          windowEnd: new Date('2026-06-10T00:00:00.000Z'),
+          usage: 40,
+        });
+
+        const result = await usageService.queryUsage(
+          CLIENT_ID,
+          UsageQueryParamsFactory({ slug: ANCHORED_METER.slug }),
+          NOW
+        );
+
+        expect(result).toEqual({
+          usage: 40,
+          limit: ANCHORED_METER.limit,
+          grantedAmount: 0,
+          unit: ANCHORED_METER.unit,
+          windowStart: '2026-05-10T00:00:00.000Z',
+          windowEnd: '2026-06-10T00:00:00.000Z',
+          anchorDate: '2026-02-10',
+        });
+      });
+
+      it('looks up the anchor once when it falls back to ClickHouse', async () => {
+        await usageService.queryUsage(
+          CLIENT_ID,
+          UsageQueryParamsFactory({ slug: ANCHORED_METER.slug }),
+          NOW
+        );
+
+        expect(windowAnchorsManager.findAnchor).toHaveBeenCalledTimes(1);
+      });
+
+      it('sums the usage in ClickHouse over the window the anchor puts now in when Redis is not populated', async () => {
+        const params = UsageQueryParamsFactory({ slug: ANCHORED_METER.slug });
+        windowAnchorsManager.findAnchor.mockResolvedValue(
+          WindowAnchorRecordFactory({ anchorDate: ANCHOR })
+        );
+
+        await usageService.queryUsage(CLIENT_ID, params, NOW);
+
+        expect(meteringEventsManager.sumUsage).toHaveBeenCalledWith({
+          clientId: CLIENT_ID,
+          slug: params.slug,
+          subject: params.subject,
+          from: new Date('2026-05-10T00:00:00.000Z'),
+          to: new Date('2026-06-10T00:00:00.000Z'),
+        });
+      });
+
+      it('returns the window the anchor puts now in', async () => {
+        windowAnchorsManager.findAnchor.mockResolvedValue(
+          WindowAnchorRecordFactory({ anchorDate: ANCHOR })
+        );
+
+        const result = await usageService.queryUsage(
+          CLIENT_ID,
+          UsageQueryParamsFactory({ slug: ANCHORED_METER.slug }),
+          NOW
+        );
+
+        expect(result.windowStart).toBe('2026-05-10T00:00:00.000Z');
+        expect(result.windowEnd).toBe('2026-06-10T00:00:00.000Z');
+      });
+
+      it('returns the subject’s anchor date', async () => {
+        windowAnchorsManager.findAnchor.mockResolvedValue(
+          WindowAnchorRecordFactory({ anchorDate: ANCHOR })
+        );
+
+        const result = await usageService.queryUsage(
+          CLIENT_ID,
+          UsageQueryParamsFactory({ slug: ANCHORED_METER.slug }),
+          NOW
+        );
+
+        expect(result.anchorDate).toBe('2026-02-10');
+      });
+
+      it('uses the calendar month when the subject has no anchor', async () => {
+        const result = await usageService.queryUsage(
+          CLIENT_ID,
+          UsageQueryParamsFactory({ slug: ANCHORED_METER.slug }),
+          NOW
+        );
+
+        expect(result.windowStart).toBe('2026-05-01T00:00:00.000Z');
+        expect(result.windowEnd).toBe('2026-06-01T00:00:00.000Z');
+      });
+
+      it('returns a null anchor date when the subject has no anchor', async () => {
+        const result = await usageService.queryUsage(
+          CLIENT_ID,
+          UsageQueryParamsFactory({ slug: ANCHORED_METER.slug }),
+          NOW
+        );
+
+        expect(result.anchorDate).toBeNull();
+      });
+
+      it('propagates a failure to resolve the anchor', async () => {
+        windowAnchorsManager.findAnchor.mockRejectedValue(
+          new PostgresError('findAnchors', new Error('timeout'))
+        );
+
+        await expect(
+          usageService.queryUsage(
+            CLIENT_ID,
+            UsageQueryParamsFactory({ slug: ANCHORED_METER.slug }),
+            NOW
+          )
+        ).rejects.toThrow(PostgresError);
+      });
+
+      it('does not read Redis when the anchor lookup fails', async () => {
+        windowAnchorsManager.findAnchor.mockRejectedValue(
+          new PostgresError('findAnchors', new Error('timeout'))
+        );
+
+        await expect(
+          usageService.queryUsage(
+            CLIENT_ID,
+            UsageQueryParamsFactory({ slug: ANCHORED_METER.slug }),
+            NOW
+          )
+        ).rejects.toThrow(PostgresError);
+        expect(usageCountersManager.findWindowUsage).not.toHaveBeenCalled();
       });
     });
 

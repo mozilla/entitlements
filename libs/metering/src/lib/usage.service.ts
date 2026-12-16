@@ -27,8 +27,10 @@ import {
 } from './metering.schema';
 import { UsageCountersManager } from './usage-counters.manager';
 import { UsageGrantsManager } from './usage-grants.manager';
+import { WindowAnchorsManager } from './window-anchors.manager';
 import { requireMeterBySlug } from './utils/requireMeterBySlug';
 import { resolveWindow } from './utils/resolveWindow';
+import { dayOf } from './utils/usageBuckets';
 
 @Injectable()
 export class UsageService {
@@ -39,6 +41,7 @@ export class UsageService {
     private readonly meteringSweepManager: MeteringSweepManager,
     private readonly usageCountersManager: UsageCountersManager,
     private readonly usageGrantsManager: UsageGrantsManager,
+    private readonly windowAnchorsManager: WindowAnchorsManager,
     @Inject(StatsDService) private readonly statsd: StatsD,
     private readonly metrics: UsageMetrics,
     @Inject(Logger) private readonly logger: LoggerService
@@ -81,40 +84,55 @@ export class UsageService {
       params.slug
     );
 
-    const [{ usage, windowStart, windowEnd }, grantedAmount] =
-      await Promise.all([
-        this.findWindowUsage(
-          { clientId, slug: params.slug, subject: params.subject },
-          meter.window,
-          now
-        ),
-        this.usageGrantsManager.getActiveGrantedAmount(
-          params.subject,
-          params.slug,
-          now
-        ),
-      ]);
+    const [{ windowUsage, anchorDate }, grantedAmount] = await Promise.all([
+      this.findWindowUsageWithAnchor(
+        { clientId, slug: params.slug, subject: params.subject },
+        meter.window,
+        now
+      ),
+      this.usageGrantsManager.getActiveGrantedAmount(
+        params.subject,
+        params.slug,
+        now
+      ),
+    ]);
 
     return {
-      usage,
+      usage: windowUsage.usage,
       limit: meter.limit + grantedAmount,
       grantedAmount,
       unit: meter.unit,
-      windowStart: windowStart.toISOString(),
-      windowEnd: windowEnd.toISOString(),
+      windowStart: windowUsage.windowStart.toISOString(),
+      windowEnd: windowUsage.windowEnd.toISOString(),
+      anchorDate: anchorDate ? dayOf(anchorDate) : null,
+    };
+  }
+
+  private async findWindowUsageWithAnchor(
+    key: MeterSubjectKey,
+    window: MeteringWindow,
+    now: Date
+  ): Promise<{ windowUsage: WindowUsage; anchorDate: Date | undefined }> {
+    const anchorDate =
+      window.kind === 'anchored' ? await this.findAnchorDate(key) : undefined;
+    return {
+      windowUsage: await this.findWindowUsage(key, window, now, anchorDate),
+      anchorDate,
     };
   }
 
   private async findWindowUsage(
     key: MeterSubjectKey,
     window: MeteringWindow,
-    now: Date
+    now: Date,
+    anchorDate: Date | undefined
   ): Promise<WindowUsage> {
     try {
       const counted = await this.usageCountersManager.findWindowUsage(
         key,
         window,
-        now
+        now,
+        anchorDate
       );
       if (counted) {
         this.statsd.increment('metering.usage.source', { source: 'redis' });
@@ -132,17 +150,18 @@ export class UsageService {
       this.metrics.source.inc({ source: 'clickhouse-redis-error' });
       this.logger.error(err);
     }
-    return this.findWindowUsageInClickHouse(key, window, now);
+    return this.findWindowUsageInClickHouse(key, window, now, anchorDate);
   }
 
   private async findWindowUsageInClickHouse(
     key: MeterSubjectKey,
     window: MeteringWindow,
-    now: Date
+    now: Date,
+    anchorDate: Date | undefined
   ): Promise<WindowUsage> {
-    const sessionStart =
-      window.kind === 'session' ? await this.findSessionStart(key) : undefined;
-    const bounds = resolveWindow(window, now, sessionStart);
+    const sessionStartOrAnchorDate =
+      window.kind === 'session' ? await this.findSessionStart(key) : anchorDate;
+    const bounds = resolveWindow(window, now, sessionStartOrAnchorDate);
     const usage = await this.meteringEventsManager.sumUsage({
       ...key,
       from: bounds.windowStart,
@@ -159,5 +178,12 @@ export class UsageService {
       'usageFallback'
     );
     return starts.get(key.subject);
+  }
+
+  private async findAnchorDate(
+    key: MeterSubjectKey
+  ): Promise<Date | undefined> {
+    const anchor = await this.windowAnchorsManager.findAnchor(key);
+    return anchor?.anchorDate;
   }
 }

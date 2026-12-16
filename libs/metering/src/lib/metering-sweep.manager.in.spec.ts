@@ -18,6 +18,9 @@ import { MeteringSweepManager } from './metering-sweep.manager';
 import { notificationKey } from './utils/notificationKey';
 import { MeteringSweepRepository } from './metering-sweep.repository';
 import { hashEventId } from './utils/hashEventId';
+import { addMonthsClamped } from './utils/addMonthsClamped';
+import { resolveWindow } from './utils/resolveWindow';
+import { startOfUtcDay } from './utils/usageBuckets';
 
 const { at } = anchoredClock();
 
@@ -837,6 +840,98 @@ describeClickHouse('MeteringSweepManager against a real ClickHouse', () => {
         { clientId: 'relay', slug: 'bandwidth' },
         { clientId: CLIENT_ID, slug: SLUG },
       ]);
+    });
+  });
+
+  describe('anchored windows', () => {
+    const anchor = startOfUtcDay(new Date(NOW.getTime() - 40 * DAY_MS));
+    const { windowStart, windowEnd } = resolveWindow(
+      { kind: 'anchored' },
+      NOW,
+      anchor
+    );
+    const recent = { ingestedAt: at(-60_000) };
+
+    function anchoredCandidateParams(
+      windows: Array<{ subject: string; windowStart: Date; windowEnd: Date }>,
+      minUsage = 0
+    ) {
+      return {
+        clientId: CLIENT_ID,
+        slug: SLUG,
+        windows,
+        earliestWindowStart: addMonthsClamped(startOfUtcDay(NOW), -1),
+        minUsage,
+      };
+    }
+
+    async function seedAroundWindow(subject: string) {
+      await events.insertEvents([
+        {
+          ...event(
+            `${subject}-before`,
+            subject,
+            1000,
+            new Date(windowStart.getTime() - HOUR_MS)
+          ),
+          ...recent,
+        },
+        {
+          ...event(
+            `${subject}-first`,
+            subject,
+            3,
+            new Date(windowStart.getTime() + HOUR_MS)
+          ),
+          ...recent,
+        },
+        { ...event(`${subject}-latest`, subject, 5, at(-120_000)), ...recent },
+      ]);
+    }
+
+    it('sums only the usage inside the subject’s window', async () => {
+      await seedAroundWindow('user-1');
+
+      await expect(
+        manager.findAnchoredCandidates(
+          anchoredCandidateParams([
+            { subject: 'user-1', windowStart, windowEnd },
+          ])
+        )
+      ).resolves.toEqual([{ subject: 'user-1', usage: 8 }]);
+    });
+
+    it('sums each subject over its own window', async () => {
+      await seedAroundWindow('user-1');
+      await seedAroundWindow('user-2');
+      const widerStart = new Date(windowStart.getTime() - DAY_MS);
+
+      const candidates = await manager.findAnchoredCandidates(
+        anchoredCandidateParams([
+          { subject: 'user-1', windowStart, windowEnd },
+          { subject: 'user-2', windowStart: widerStart, windowEnd },
+        ])
+      );
+
+      expect(
+        candidates.sort((a, b) => a.subject.localeCompare(b.subject))
+      ).toEqual([
+        { subject: 'user-1', usage: 8 },
+        { subject: 'user-2', usage: 1008 },
+      ]);
+    });
+
+    it('leaves out a subject below the minimum usage', async () => {
+      await seedAroundWindow('user-1');
+
+      await expect(
+        manager.findAnchoredCandidates(
+          anchoredCandidateParams(
+            [{ subject: 'user-1', windowStart, windowEnd }],
+            9
+          )
+        )
+      ).resolves.toEqual([]);
     });
   });
 });

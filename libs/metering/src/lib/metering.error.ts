@@ -120,3 +120,20 @@ export class UsageGrantNotFoundError extends MeteringError {
     this.name = 'UsageGrantNotFoundError';
   }
 }
+
+export class WindowAnchorNotFoundError extends MeteringError {
+  constructor(slug: string) {
+    super('Window anchor not found', { slug });
+    this.name = 'WindowAnchorNotFoundError';
+  }
+}
+
+export class WindowAnchorNotSupportedError extends MeteringError {
+  constructor(slug: string, windowKind: string) {
+    super('Window anchors are only supported for anchored meters', {
+      slug,
+      windowKind,
+    });
+    this.name = 'WindowAnchorNotSupportedError';
+  }
+}

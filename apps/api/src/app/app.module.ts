@@ -32,12 +32,17 @@ import {
   UsageGrantsService,
   UsageMetrics,
   UsageService,
+  WindowAnchorsController,
+  WindowAnchorsManager,
+  WindowAnchorsRepository,
+  WindowAnchorsService,
 } from '@entitlements/metering';
 import {
   MeteringConfigurationManager,
   StrapiClient,
 } from '@entitlements/shared/cms';
 import { FirestoreProvider } from '@entitlements/shared/db/firestore';
+import { POSTGRES_DATABASE_PROVIDERS } from '@entitlements/shared/db/postgres';
 import {
   PrometheusRegistryProvider,
   PrometheusRouteMiddleware,
@@ -50,7 +55,12 @@ import {
 
 @Module({
   imports: [SentryModule.forRoot(), RootConfigModule],
-  controllers: [AppController, UsageController, UsageGrantsController],
+  controllers: [
+    AppController,
+    UsageController,
+    UsageGrantsController,
+    WindowAnchorsController,
+  ],
   providers: [
     {
       provide: APP_FILTER,
@@ -61,6 +71,7 @@ import {
     ClickHouseClient,
     ClickHouseRateLimitersProvider,
     FirestoreProvider,
+    ...POSTGRES_DATABASE_PROVIDERS,
     MeteringAuthGuard,
     MeteringConfigurationManager,
     MeteringEventsManager,
@@ -83,6 +94,9 @@ import {
     UsageGrantsManager,
     UsageGrantsService,
     UsageService,
+    WindowAnchorsManager,
+    WindowAnchorsRepository,
+    WindowAnchorsService,
   ],
 })
 export class AppModule implements NestModule {

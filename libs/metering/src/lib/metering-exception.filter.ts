@@ -13,6 +13,8 @@ import {
 import type { LoggerService } from '@nestjs/common';
 import * as Sentry from '@sentry/nestjs';
 
+import { PostgresError } from '@entitlements/shared/db/postgres';
+
 import {
   ClickHouseError,
   ClickHouseRateLimitError,
@@ -22,6 +24,8 @@ import {
   TimestampOutOfRangeError,
   UsageGrantLifetimeNotSupportedError,
   UsageGrantNotFoundError,
+  WindowAnchorNotFoundError,
+  WindowAnchorNotSupportedError,
 } from './metering.error';
 
 interface HttpResponse {
@@ -30,18 +34,22 @@ interface HttpResponse {
   };
 }
 
-@Catch(MeteringError)
+@Catch(MeteringError, PostgresError)
 export class MeteringExceptionFilter implements ExceptionFilter {
   constructor(@Inject(Logger) private readonly logger: LoggerService) {}
 
-  catch(exception: MeteringError, host: ArgumentsHost): void {
+  catch(exception: MeteringError | PostgresError, host: ArgumentsHost): void {
     this.respond(exception, host.switchToHttp().getResponse<HttpResponse>());
   }
 
-  respond(exception: MeteringError, response: HttpResponse): void {
+  respond(
+    exception: MeteringError | PostgresError,
+    response: HttpResponse
+  ): void {
     if (
       exception instanceof MeterNotConfiguredError ||
-      exception instanceof UsageGrantNotFoundError
+      exception instanceof UsageGrantNotFoundError ||
+      exception instanceof WindowAnchorNotFoundError
     ) {
       response.status(HttpStatus.NOT_FOUND).json({
         statusCode: HttpStatus.NOT_FOUND,
@@ -53,6 +61,7 @@ export class MeteringExceptionFilter implements ExceptionFilter {
 
     if (
       exception instanceof UsageGrantLifetimeNotSupportedError ||
+      exception instanceof WindowAnchorNotSupportedError ||
       exception instanceof TimestampOutOfRangeError
     ) {
       response.status(HttpStatus.BAD_REQUEST).json({
@@ -81,7 +90,10 @@ export class MeteringExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    if (exception instanceof ClickHouseError) {
+    if (
+      exception instanceof ClickHouseError ||
+      exception instanceof PostgresError
+    ) {
       this.logger.error(exception);
       Sentry.captureException(exception);
       response.status(HttpStatus.SERVICE_UNAVAILABLE).json({

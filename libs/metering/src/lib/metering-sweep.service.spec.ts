@@ -19,12 +19,18 @@ import {
   type StatsD,
 } from '@entitlements/shared/metrics/statsd';
 import { PrometheusRegistry } from '@entitlements/shared/metrics/prometheus';
+import { PostgresError } from '@entitlements/shared/db/postgres';
 
 import {
   MockMeteringSweepConfig,
   MeteringSweepConfig,
 } from './metering-sweep.config';
-import { CATCH_UP_SLICE_MS } from './metering.constants';
+import {
+  CATCH_UP_SLICE_MS,
+  MAX_TIMESTAMP_FUTURE_MS,
+  MAX_TIMESTAMP_PAST_MS,
+} from './metering.constants';
+import { WindowAnchorRecordFactory } from './metering.factories';
 import { MeteringSweepManager } from './metering-sweep.manager';
 import { SweepMetrics } from './metering-sweep.metrics';
 import { notificationKey } from './utils/notificationKey';
@@ -32,6 +38,7 @@ import { MeteringSweepService } from './metering-sweep.service';
 import { MeteringWebhookManager } from './metering-webhook.manager';
 import { UsageCountersManager } from './usage-counters.manager';
 import { UsageGrantsManager } from './usage-grants.manager';
+import { WindowAnchorsManager } from './window-anchors.manager';
 import { metricValues } from '../testing';
 
 const CLIENT_ID = 'vpn';
@@ -49,6 +56,7 @@ describe('MeteringSweepService', () => {
       MeteringSweepManager,
       | 'findActiveMeters'
       | 'findWindowCandidates'
+      | 'findAnchoredCandidates'
       | 'findSessionCandidates'
       | 'findLastNotifications'
       | 'findSessionStarts'
@@ -68,6 +76,9 @@ describe('MeteringSweepService', () => {
   >;
   let usageGrantsManager: jest.Mocked<
     Pick<UsageGrantsManager, 'getActiveGrantedAmount'>
+  >;
+  let windowAnchorsManager: jest.Mocked<
+    Pick<WindowAnchorsManager, 'findAnchors'>
   >;
   let statsd: jest.Mocked<Pick<StatsD, 'increment' | 'timing' | 'gauge'>>;
   let registry: Registry;
@@ -99,6 +110,7 @@ describe('MeteringSweepService', () => {
     meteringSweepManager = {
       findActiveMeters: jest.fn().mockResolvedValue([]),
       findWindowCandidates: jest.fn().mockResolvedValue([]),
+      findAnchoredCandidates: jest.fn().mockResolvedValue([]),
       findSessionCandidates: jest.fn().mockResolvedValue([]),
       findLastNotifications: jest.fn().mockResolvedValue(new Map()),
       findSessionStarts: jest.fn().mockResolvedValue(new Map()),
@@ -119,6 +131,9 @@ describe('MeteringSweepService', () => {
     usageGrantsManager = {
       getActiveGrantedAmount: jest.fn().mockResolvedValue(0),
     };
+    windowAnchorsManager = {
+      findAnchors: jest.fn().mockResolvedValue(new Map()),
+    };
     registry = new Registry();
     statsd = { increment: jest.fn(), timing: jest.fn(), gauge: jest.fn() };
     logger = { error: jest.fn(), log: jest.fn(), warn: jest.fn() };
@@ -134,6 +149,7 @@ describe('MeteringSweepService', () => {
         { provide: MeteringSweepManager, useValue: meteringSweepManager },
         { provide: MeteringWebhookManager, useValue: meteringWebhookManager },
         { provide: UsageGrantsManager, useValue: usageGrantsManager },
+        { provide: WindowAnchorsManager, useValue: windowAnchorsManager },
         { provide: UsageCountersManager, useValue: usageCountersManager },
         { provide: StatsDService, useValue: statsd },
         { provide: PrometheusRegistry, useValue: registry },
@@ -1110,6 +1126,270 @@ describe('MeteringSweepService', () => {
 
         expect(usageCountersManager.findSessionStarts).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('window bounds', () => {
+    it('passes a calendar window from its period start to its period end', async () => {
+      await service.sweep(params, NOW);
+
+      expect(meteringSweepManager.findWindowCandidates).toHaveBeenCalledWith(
+        expect.objectContaining({
+          from: new Date('2026-05-01T00:00:00.000Z'),
+          to: new Date('2026-06-01T00:00:00.000Z'),
+        })
+      );
+    });
+
+    it('passes a sliding window that ends at the end of the current hour', async () => {
+      meteringConfigurationManager.getMeterResultUtil.mockResolvedValue(
+        utilFor(
+          meter({
+            windowKind: 'sliding',
+            windowPeriod: null,
+            windowDurationMinutes: 3 * 24 * 60,
+          })
+        )
+      );
+
+      await service.sweep(params, NOW);
+
+      expect(meteringSweepManager.findWindowCandidates).toHaveBeenCalledWith(
+        expect.objectContaining({
+          from: new Date('2026-05-12T13:00:00.000Z'),
+          to: new Date('2026-05-15T13:00:00.000Z'),
+        })
+      );
+    });
+  });
+
+  describe('anchored meters', () => {
+    const ANCHOR = new Date('2026-02-10T00:00:00.000Z');
+    const SLICE = {
+      ingestedSince: new Date(
+        WATERMARK.getTime() - MockMeteringSweepConfig.watermarkLagMs
+      ),
+      ingestedUntil: NOW,
+      eventTimeFloor: new Date(
+        WATERMARK.getTime() -
+          MockMeteringSweepConfig.watermarkLagMs -
+          MAX_TIMESTAMP_PAST_MS
+      ),
+    };
+
+    function anchoredMeter(): ReturnType<typeof utilFor> {
+      return utilFor(
+        meter({
+          windowKind: 'anchored',
+          windowPeriod: null,
+          windowDurationMinutes: null,
+        })
+      );
+    }
+
+    function anchorsFor(subject: string) {
+      return new Map([
+        [
+          subject,
+          WindowAnchorRecordFactory({
+            clientId: CLIENT_ID,
+            slug: SLUG,
+            subject,
+            anchorDate: ANCHOR,
+          }),
+        ],
+      ]);
+    }
+
+    beforeEach(() => {
+      meteringConfigurationManager.getMeterResultUtil.mockResolvedValue(
+        anchoredMeter()
+      );
+      meteringSweepManager.findWindowCandidates.mockResolvedValue([
+        { subject: 'user-1', usage: 85 },
+      ]);
+    });
+
+    it('uses the anchored candidate query for the exact windows', async () => {
+      await service.sweep(params, NOW);
+
+      expect(meteringSweepManager.findAnchoredCandidates).toHaveBeenCalledTimes(
+        1
+      );
+    });
+
+    it('first finds the active subjects with enough usage since the earliest anchored window started', async () => {
+      await service.sweep(params, NOW);
+
+      expect(meteringSweepManager.findWindowCandidates).toHaveBeenCalledWith({
+        ...params,
+        ...SLICE,
+        from: new Date('2026-04-15T00:00:00.000Z'),
+        to: new Date(NOW.getTime() + MAX_TIMESTAMP_FUTURE_MS),
+        minUsage: 80,
+      });
+    });
+
+    it('looks up the anchors of only the subjects with enough usage', async () => {
+      await service.sweep(params, NOW);
+
+      expect(windowAnchorsManager.findAnchors).toHaveBeenCalledWith({
+        ...params,
+        subjects: ['user-1'],
+      });
+    });
+
+    it('passes each subject’s window from its anchor, bounded to windows that started in the last month', async () => {
+      windowAnchorsManager.findAnchors.mockResolvedValue(anchorsFor('user-1'));
+
+      await service.sweep(params, NOW);
+
+      expect(meteringSweepManager.findAnchoredCandidates).toHaveBeenCalledWith({
+        ...params,
+        windows: [
+          {
+            subject: 'user-1',
+            windowStart: new Date('2026-05-10T00:00:00.000Z'),
+            windowEnd: new Date('2026-06-10T00:00:00.000Z'),
+          },
+        ],
+        earliestWindowStart: new Date('2026-04-15T00:00:00.000Z'),
+        minUsage: 80,
+      });
+    });
+
+    it('passes the calendar month for a subject without an anchor', async () => {
+      await service.sweep(params, NOW);
+
+      expect(meteringSweepManager.findAnchoredCandidates).toHaveBeenCalledWith(
+        expect.objectContaining({
+          windows: [
+            {
+              subject: 'user-1',
+              windowStart: new Date('2026-05-01T00:00:00.000Z'),
+              windowEnd: new Date('2026-06-01T00:00:00.000Z'),
+            },
+          ],
+        })
+      );
+    });
+
+    it('skips the anchor lookup and the candidate query when no active subject has enough usage', async () => {
+      meteringSweepManager.findWindowCandidates.mockResolvedValue([]);
+
+      await service.sweep(params, NOW);
+
+      expect(windowAnchorsManager.findAnchors).not.toHaveBeenCalled();
+      expect(
+        meteringSweepManager.findAnchoredCandidates
+      ).not.toHaveBeenCalled();
+    });
+
+    it('dispatches with the window that the subject’s anchor puts now in', async () => {
+      windowAnchorsManager.findAnchors.mockResolvedValue(anchorsFor('user-1'));
+      meteringSweepManager.findAnchoredCandidates.mockResolvedValue([
+        { subject: 'user-1', usage: 90 },
+      ]);
+
+      await service.sweep(params, NOW);
+
+      expect(meteringWebhookManager.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subject: 'user-1',
+          windowStart: new Date('2026-05-10T00:00:00.000Z'),
+          windowEnd: new Date('2026-06-10T00:00:00.000Z'),
+          idempotencyKey: `${CLIENT_ID}:${SLUG}:user-1:anchored:2026-05-10T00:00:00.000Z:80`,
+        })
+      );
+    });
+
+    it('dispatches with the calendar month for a subject without an anchor', async () => {
+      meteringSweepManager.findAnchoredCandidates.mockResolvedValue([
+        { subject: 'user-1', usage: 90 },
+      ]);
+
+      await service.sweep(params, NOW);
+
+      expect(meteringWebhookManager.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subject: 'user-1',
+          windowStart: new Date('2026-05-01T00:00:00.000Z'),
+          windowEnd: new Date('2026-06-01T00:00:00.000Z'),
+          idempotencyKey: `${CLIENT_ID}:${SLUG}:user-1:anchored:2026-05-01T00:00:00.000Z:80`,
+        })
+      );
+    });
+
+    it.each([
+      {
+        name: 'no webhooks',
+        override: { webhooks: [] },
+        outcome: 'no-webhooks',
+      },
+      {
+        name: 'no thresholds',
+        override: { notificationThresholds: '0' },
+        outcome: 'no-thresholds',
+      },
+    ])(
+      'skips the anchored queries for an anchored meter with $name',
+      async ({ override, outcome }) => {
+        meteringConfigurationManager.getMeterResultUtil.mockResolvedValue(
+          utilFor(
+            meter({
+              windowKind: 'anchored',
+              windowPeriod: null,
+              windowDurationMinutes: null,
+              ...override,
+            })
+          )
+        );
+
+        const result = await service.sweep(params, NOW);
+
+        expect(result.outcome).toBe(outcome);
+        expect(
+          meteringSweepManager.findWindowCandidates
+        ).not.toHaveBeenCalled();
+        expect(
+          meteringSweepManager.findAnchoredCandidates
+        ).not.toHaveBeenCalled();
+      }
+    );
+
+    it('propagates a failure to look up anchors and dispatches nothing', async () => {
+      windowAnchorsManager.findAnchors.mockRejectedValue(
+        new PostgresError('findAnchors', new Error('postgres down'))
+      );
+
+      await expect(service.sweep(params, NOW)).rejects.toThrow(PostgresError);
+      expect(
+        meteringSweepManager.findAnchoredCandidates
+      ).not.toHaveBeenCalled();
+      expect(meteringWebhookManager.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('propagates a failure to find anchored candidates', async () => {
+      meteringSweepManager.findAnchoredCandidates.mockRejectedValue(
+        new Error('clickhouse down')
+      );
+
+      await expect(service.sweep(params, NOW)).rejects.toThrow(
+        'clickhouse down'
+      );
+      expect(meteringWebhookManager.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('does not use the anchored queries for a calendar meter', async () => {
+      meteringConfigurationManager.getMeterResultUtil.mockResolvedValue(
+        utilFor(meter())
+      );
+
+      await service.sweep(params, NOW);
+
+      expect(
+        meteringSweepManager.findAnchoredCandidates
+      ).not.toHaveBeenCalled();
     });
   });
 

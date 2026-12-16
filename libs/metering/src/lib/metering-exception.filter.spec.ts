@@ -6,6 +6,8 @@ import { HttpStatus, Logger } from '@nestjs/common';
 import type { LoggerService } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
+import { PostgresError } from '@entitlements/shared/db/postgres';
+
 import { MeteringExceptionFilter } from './metering-exception.filter';
 import {
   ClickHouseError,
@@ -16,6 +18,8 @@ import {
   PublishError,
   TimestampOutOfRangeError,
   UsageGrantLifetimeNotSupportedError,
+  WindowAnchorNotFoundError,
+  WindowAnchorNotSupportedError,
 } from './metering.error';
 
 const mockSentryCaptureException = jest.fn();
@@ -58,6 +62,17 @@ describe('MeteringExceptionFilter', () => {
     });
     expect(logger.error).not.toHaveBeenCalled();
     expect(mockSentryCaptureException).not.toHaveBeenCalled();
+  });
+
+  it('maps WindowAnchorNotFoundError to 404', () => {
+    filter.respond(new WindowAnchorNotFoundError('tokens'), response);
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.NOT_FOUND);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: HttpStatus.NOT_FOUND,
+      error: 'Not Found',
+      message: 'Window anchor not found',
+    });
   });
 
   it('maps PublishError to 503 so the caller retries', () => {
@@ -104,6 +119,20 @@ describe('MeteringExceptionFilter', () => {
     });
   });
 
+  it('maps WindowAnchorNotSupportedError to 400', () => {
+    filter.respond(
+      new WindowAnchorNotSupportedError('tokens', 'calendar'),
+      response
+    );
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: HttpStatus.BAD_REQUEST,
+      error: 'Bad Request',
+      message: 'Window anchors are only supported for anchored meters',
+    });
+  });
+
   it('maps ClickHouseError to 503 so an RP backs off instead of retrying blind', () => {
     filter.respond(
       new ClickHouseError('query', new Error('clickhouse down')),
@@ -130,6 +159,36 @@ describe('MeteringExceptionFilter', () => {
     expect(json).toHaveBeenCalledWith(
       expect.objectContaining({
         message: expect.not.stringContaining('10.0.0.9'),
+      })
+    );
+  });
+
+  it('maps PostgresError to 503 so an RP backs off instead of retrying blind', () => {
+    filter.respond(
+      new PostgresError('findAnchors', new Error('postgres down')),
+      response
+    );
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+      error: 'Service Unavailable',
+      message: 'Usage data is temporarily unavailable, retry shortly',
+    });
+  });
+
+  it('does not leak the Postgres cause in the 503 body', () => {
+    filter.respond(
+      new PostgresError(
+        'findAnchors',
+        new Error('postgres host 10.0.0.7 refused')
+      ),
+      response
+    );
+
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.not.stringContaining('10.0.0.7'),
       })
     );
   });
