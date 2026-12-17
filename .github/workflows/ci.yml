@@ -104,6 +104,27 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  commit-trailers:
+    name: No AI co-author trailers
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          found=$(git log --format='%h %(trailers:key=co-authored-by,valueonly,separator=%x2C )' "$BASE_SHA..$HEAD_SHA" | grep -iE "$AI_PATTERN" || true)
+          if [ -n "$found" ]; then
+            echo "::error::Remove the AI Co-authored-by trailers from these commits"
+            echo "$found"
+            exit 1
+          fi
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AI_PATTERN: 'anthropic\.com|openai\.com|cursor\.com|aider\.chat|copilot|gemini|windsurf|codeium'
+
   release:
     name: Release
     if: github.event_name == 'push'
