@@ -13,6 +13,7 @@ import {
   ClickHouseError,
   ClickHouseRateLimitError,
   ClickHouseTableNameError,
+  ClientNotAuthorizedForMeterError,
   MeterNotConfiguredError,
   MeteringError,
   PublishError,
@@ -73,6 +74,22 @@ describe('MeteringExceptionFilter', () => {
       error: 'Not Found',
       message: 'Window anchor not found',
     });
+  });
+
+  it('maps ClientNotAuthorizedForMeterError to 403', () => {
+    filter.respond(
+      new ClientNotAuthorizedForMeterError('tokens', 'test-rp'),
+      response
+    );
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.FORBIDDEN);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: HttpStatus.FORBIDDEN,
+      error: 'Forbidden',
+      message: 'Client is not authorized for this meter',
+    });
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(mockSentryCaptureException).not.toHaveBeenCalled();
   });
 
   it('maps PublishError to 503 so the caller retries', () => {

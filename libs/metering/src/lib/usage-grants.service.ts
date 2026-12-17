@@ -9,7 +9,11 @@ import {
   type StrapiMeter,
 } from '@entitlements/shared/cms';
 
-import { UsageGrantLifetimeNotSupportedError } from './metering.error';
+import {
+  ClientNotAuthorizedForMeterError,
+  UsageGrantLifetimeNotSupportedError,
+  UsageGrantNotFoundError,
+} from './metering.error';
 import type { MeterSubjectKey } from './metering.types';
 import { UsageGrantsManager } from './usage-grants.manager';
 import type { UsageGrantRecord } from './usage-grants.repository';
@@ -19,6 +23,7 @@ import {
   type UsageGrantLifetime,
 } from './usage-grants.schema';
 import { WindowAnchorsManager } from './window-anchors.manager';
+import { isClientAuthorizedForMeter } from './utils/isClientAuthorizedForMeter';
 import { isUsageGrantActive } from './utils/isUsageGrantActive';
 import { requireMeterBySlug } from './utils/requireMeterBySlug';
 import { resolveWindow } from './utils/resolveWindow';
@@ -46,6 +51,9 @@ export class UsageGrantsService {
       this.meteringConfigurationManager,
       request.slug
     );
+    if (!isClientAuthorizedForMeter(meter, grantedBy)) {
+      throw new ClientNotAuthorizedForMeterError(request.slug, grantedBy);
+    }
     const expiresAt = await this.resolveExpiry(
       request.lifetime,
       meter,
@@ -74,7 +82,17 @@ export class UsageGrantsService {
     return records.map((record) => this.toUsageGrant(record, now));
   }
 
-  async deleteGrant(id: string): Promise<void> {
+  async deleteGrant(clientId: string, id: string): Promise<void> {
+    const record = await this.usageGrantsManager.getGrant(id);
+    const meter = await this.meteringConfigurationManager.getMeterBySlug(
+      record.slug
+    );
+    if (!meter) {
+      throw new UsageGrantNotFoundError(id);
+    }
+    if (!isClientAuthorizedForMeter(meter, clientId)) {
+      throw new ClientNotAuthorizedForMeterError(record.slug, clientId);
+    }
     await this.usageGrantsManager.deleteGrant(id);
   }
 

@@ -50,6 +50,18 @@ export async function getUsageGrants(
   return result.docs.map((doc) => toUsageGrantRecord(doc.id, doc.data()));
 }
 
+export async function getUsageGrant(
+  db: CollectionReference,
+  id: string
+): Promise<UsageGrantRecord> {
+  const snapshot = await db.doc(id).get();
+  const data = snapshot.data();
+  if (!snapshot.exists || data === undefined) {
+    throw new UsageGrantNotFoundError(id);
+  }
+  return toUsageGrantRecord(id, data);
+}
+
 export async function deleteUsageGrant(
   db: CollectionReference,
   id: string

@@ -7,6 +7,7 @@ import {
   METERING_CALENDAR_PERIODS,
   MeterBySlugResult,
   StrapiMeter,
+  StrapiMeterAuthorizedClient,
   StrapiMeterRaw,
   StrapiMeterWebhook,
 } from './types';
@@ -19,6 +20,13 @@ export const StrapiMeterWebhookFactory = (
   ...override,
 });
 
+export const StrapiMeterAuthorizedClientFactory = (
+  override?: Partial<StrapiMeterAuthorizedClient>
+): StrapiMeterAuthorizedClient => ({
+  clientId: faker.string.uuid(),
+  ...override,
+});
+
 const strapiMeterFields = () => ({
   slug: faker.lorem.slug(),
   unit: faker.string.sample(),
@@ -28,6 +36,7 @@ const strapiMeterFields = () => ({
     () => faker.number.int({ min: 1, max: 100 })
   ).join(','),
   webhooks: [StrapiMeterWebhookFactory()],
+  authorizedClients: [],
 });
 
 export const StrapiMeterRawFactory = (

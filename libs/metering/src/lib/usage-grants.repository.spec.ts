@@ -13,6 +13,7 @@ import {
 import { UsageGrantNotFoundError } from './metering.error';
 import {
   deleteUsageGrant,
+  getUsageGrant,
   getUsageGrants,
   insertUsageGrant,
   type NewUsageGrant,
@@ -166,6 +167,41 @@ describe('Usage Grants Repository', () => {
           expiresAt: null,
         },
       ]);
+    });
+  });
+
+  describe('getUsageGrant', () => {
+    it('returns the grant when the document exists', async () => {
+      (mockDoc.get as jest.Mock).mockResolvedValue({
+        exists: true,
+        data: () => ({ ...newGrant, reason: 'support' }),
+      });
+
+      await expect(getUsageGrant(mockDb, 'grant-1')).resolves.toEqual({
+        id: 'grant-1',
+        ...newGrant,
+        reason: 'support',
+      });
+      expect(mockDb.doc).toHaveBeenCalledWith('grant-1');
+    });
+
+    it('throws UsageGrantNotFoundError when the document is missing', async () => {
+      (mockDoc.get as jest.Mock).mockResolvedValue({
+        exists: false,
+        data: () => undefined,
+      });
+
+      await expect(getUsageGrant(mockDb, 'grant-1')).rejects.toThrow(
+        UsageGrantNotFoundError
+      );
+    });
+
+    it('propagates a Firestore read failure', async () => {
+      (mockDoc.get as jest.Mock).mockRejectedValue(new Error('firestore down'));
+
+      await expect(getUsageGrant(mockDb, 'grant-1')).rejects.toThrow(
+        'firestore down'
+      );
     });
   });
 
