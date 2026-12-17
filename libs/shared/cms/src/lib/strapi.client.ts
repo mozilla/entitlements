@@ -3,9 +3,8 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import type { OperationVariables } from '@apollo/client';
-import { Firestore } from '@google-cloud/firestore';
 import type { TypedDocumentNode } from '@graphql-typed-document-node/core';
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { LoggerService } from '@nestjs/common';
 import { Cacheable, CacheClear } from '@type-cacheable/core';
 import type { CacheClient } from '@type-cacheable/core';
@@ -13,15 +12,13 @@ import EventEmitter from 'events';
 import { GraphQLClient } from 'graphql-request';
 import * as Sentry from '@sentry/node';
 
-import { FirestoreService } from '@entitlements/shared/db/firestore';
 import {
   CacheFirstStrategy,
-  FirestoreAdapter,
   MemoryAdapter,
   StaleWhileRevalidateWithFallbackStrategy,
 } from '@entitlements/shared/db/type-cacheable';
 import { StrapiQueryError } from './cms.error';
-import { cacheKeyForQuery, CMS_QUERY_CACHE_KEY, hasQueryResults } from './util';
+import { cacheKeyForQuery, hasQueryResults } from './util';
 import { StrapiClientConfig } from './strapi.client.config';
 
 const DEFAULT_FIRESTORE_OFFLINE_CACHE_TTL_SECONDS = 604800; // 604800 seconds is 7 days.
@@ -55,11 +52,8 @@ export class StrapiClient {
 
   constructor(
     private strapiClientConfig: StrapiClientConfig,
-    @Inject(FirestoreService) private firestore: Firestore,
     @Inject(Logger) private log: LoggerService,
-    @Optional()
-    @Inject(StrapiRemoteCacheClient)
-    remoteCacheClient?: CacheClient
+    @Inject(StrapiRemoteCacheClient) remoteCacheClient: CacheClient
   ) {
     this.client = new GraphQLClient(this.strapiClientConfig.graphqlApiUri, {
       headers: {
@@ -70,13 +64,7 @@ export class StrapiClient {
     this.on = this.emitter.on.bind(this.emitter);
 
     this.memoryCacheAdapter = new MemoryAdapter();
-    this.remoteCacheAdapter =
-      remoteCacheClient ??
-      new FirestoreAdapter(
-        this.firestore,
-        this.strapiClientConfig.firestoreCacheCollectionName ||
-          CMS_QUERY_CACHE_KEY
-      );
+    this.remoteCacheAdapter = remoteCacheClient;
   }
 
   @Cacheable({
