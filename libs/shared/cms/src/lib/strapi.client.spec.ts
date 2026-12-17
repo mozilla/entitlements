@@ -4,14 +4,14 @@
 
 import { faker } from '@faker-js/faker';
 import { meterBySlugQuery } from './queries/meter/query';
-import { StrapiClient } from './strapi.client';
+import { StrapiClient, StrapiRemoteCacheClient } from './strapi.client';
 import { MeterBySlugQuery } from '../__generated__/graphql';
 import { StrapiQueryError } from './cms.error';
 import { MockStrapiClientConfigProvider } from './strapi.client.config';
 import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { MockFirestoreProvider } from '@entitlements/shared/db/firestore';
-import { CacheClear } from '@type-cacheable/core';
+import { Cacheable, CacheClear } from '@type-cacheable/core';
+import type { CacheClient } from '@type-cacheable/core';
 
 jest.mock('graphql-request', () => ({
   GraphQLClient: function () {
@@ -48,7 +48,6 @@ jest.mock('@type-cacheable/core', () => {
 
 jest.mock('@entitlements/shared/db/type-cacheable', () => ({
   MemoryAdapter: jest.fn().mockImplementation(() => ({})),
-  FirestoreAdapter: jest.fn().mockImplementation(() => ({})),
   CacheFirstStrategy: jest.fn().mockImplementation(() => ({})),
   StaleWhileRevalidateWithFallbackStrategy: jest
     .fn()
@@ -59,13 +58,21 @@ jest.useFakeTimers();
 
 describe('StrapiClient', () => {
   let strapiClient: StrapiClient;
+  const remoteCacheClient: CacheClient = {
+    get: jest.fn(),
+    set: jest.fn(),
+    del: jest.fn(),
+    keys: jest.fn(),
+    delHash: jest.fn(),
+    getClientTTL: jest.fn(),
+  };
 
   beforeEach(async () => {
     const module = await Test.createTestingModule({
       providers: [
         MockStrapiClientConfigProvider,
         StrapiClient,
-        MockFirestoreProvider,
+        { provide: StrapiRemoteCacheClient, useValue: remoteCacheClient },
         {
           provide: Logger,
           useValue: {
@@ -132,6 +139,23 @@ describe('StrapiClient', () => {
         slug: 'test-slug',
       });
       expect(CacheClear).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('remote cache client', () => {
+    const remoteCacheClientFor = (context: StrapiClient) => {
+      const client = jest.mocked(Cacheable).mock.calls[1][0]?.client;
+      return typeof client === 'function' ? client([], context) : client;
+    };
+
+    it('uses the injected StrapiRemoteCacheClient', () => {
+      expect(remoteCacheClientFor(strapiClient)).toBe(remoteCacheClient);
+    });
+
+    it('does not store empty results in the remote cache', () => {
+      const isCacheable = jest.mocked(Cacheable).mock.calls[1][0]?.isCacheable;
+
+      expect(isCacheable?.({ meters: [] }, [])).toBe(false);
     });
   });
 });

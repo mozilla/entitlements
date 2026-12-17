@@ -3,29 +3,29 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import type { OperationVariables } from '@apollo/client';
-import { Firestore } from '@google-cloud/firestore';
 import type { TypedDocumentNode } from '@graphql-typed-document-node/core';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { LoggerService } from '@nestjs/common';
 import { Cacheable, CacheClear } from '@type-cacheable/core';
+import type { CacheClient } from '@type-cacheable/core';
 import EventEmitter from 'events';
 import { GraphQLClient } from 'graphql-request';
 import * as Sentry from '@sentry/node';
 
-import { FirestoreService } from '@entitlements/shared/db/firestore';
 import {
   CacheFirstStrategy,
-  FirestoreAdapter,
   MemoryAdapter,
   StaleWhileRevalidateWithFallbackStrategy,
 } from '@entitlements/shared/db/type-cacheable';
 import { StrapiQueryError } from './cms.error';
-import { cacheKeyForQuery, CMS_QUERY_CACHE_KEY } from './util';
+import { cacheKeyForQuery, hasQueryResults } from './util';
 import { StrapiClientConfig } from './strapi.client.config';
 
 const DEFAULT_FIRESTORE_OFFLINE_CACHE_TTL_SECONDS = 604800; // 604800 seconds is 7 days.
 const DEFAULT_FIRESTORE_CACHE_TTL_SECONDS = 1800; // 1800 seconds is 30 minutes.
 const DEFAULT_MEM_CACHE_TTL_SECONDS = 300; // 300 seconds is 5 minutes.
+
+export const StrapiRemoteCacheClient = Symbol('STRAPI_REMOTE_CACHE_CLIENT');
 
 export interface StrapiClientEventResponse {
   method: string;
@@ -48,12 +48,12 @@ export class StrapiClient {
     listener: (response: StrapiClientEventResponse) => void
   ) => EventEmitter;
   private memoryCacheAdapter: MemoryAdapter;
-  private firestoreCacheAdapter: FirestoreAdapter;
+  private remoteCacheAdapter: CacheClient;
 
   constructor(
     private strapiClientConfig: StrapiClientConfig,
-    @Inject(FirestoreService) private firestore: Firestore,
-    @Inject(Logger) private log: LoggerService
+    @Inject(Logger) private log: LoggerService,
+    @Inject(StrapiRemoteCacheClient) remoteCacheClient: CacheClient
   ) {
     this.client = new GraphQLClient(this.strapiClientConfig.graphqlApiUri, {
       headers: {
@@ -64,11 +64,7 @@ export class StrapiClient {
     this.on = this.emitter.on.bind(this.emitter);
 
     this.memoryCacheAdapter = new MemoryAdapter();
-    this.firestoreCacheAdapter = new FirestoreAdapter(
-      this.firestore,
-      this.strapiClientConfig.firestoreCacheCollectionName ||
-        CMS_QUERY_CACHE_KEY
-    );
+    this.remoteCacheAdapter = remoteCacheClient;
   }
 
   @Cacheable({
@@ -127,7 +123,8 @@ export class StrapiClient {
     ttlSeconds: (_, context: StrapiClient) =>
       context.strapiClientConfig.firestoreOfflineCacheTTL ||
       DEFAULT_FIRESTORE_OFFLINE_CACHE_TTL_SECONDS,
-    client: (_, context: StrapiClient) => context.firestoreCacheAdapter,
+    isCacheable: (value) => hasQueryResults(value),
+    client: (_, context: StrapiClient) => context.remoteCacheAdapter,
   })
   async query<Result, Variables extends OperationVariables>(
     query: TypedDocumentNode<Result, Variables>,
@@ -163,7 +160,7 @@ export class StrapiClient {
   })
   @CacheClear({
     cacheKey: (args: any) => cacheKeyForQuery(args[0], args[1]),
-    client: (_, context: StrapiClient) => context.firestoreCacheAdapter,
+    client: (_, context: StrapiClient) => context.remoteCacheAdapter,
   })
   async invalidateQueryCache<Result, Variables extends OperationVariables>(
     query: TypedDocumentNode<Result, Variables>,

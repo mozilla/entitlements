@@ -5,7 +5,7 @@
 import type { TypedDocumentNode } from '@apollo/client';
 import { Kind, OperationTypeNode } from 'graphql';
 
-import { cacheKeyForQuery } from './util';
+import { cacheKeyForQuery, hasQueryResults } from './util';
 
 type Variables = { a: string; b: string };
 
@@ -55,5 +55,34 @@ describe('cacheKeyForQuery', () => {
     expect(cacheKeyForQuery(otherQuery, { a: '1', b: '2' })).not.toBe(
       `cmsQueryCache:${EMPTY_QUERY_HASH}:${VARIABLES_HASH}`
     );
+  });
+});
+
+describe('hasQueryResults', () => {
+  it.each([
+    {
+      description: 'an empty collection',
+      result: { meters: [] },
+      expected: false,
+    },
+    {
+      description: 'a collection with an entry',
+      result: { meters: [{ slug: 'meter-a' }] },
+      expected: true,
+    },
+    {
+      description: 'a non-collection field',
+      result: { meter: { slug: 'meter-a' } },
+      expected: true,
+    },
+    {
+      description: 'one empty and one filled collection',
+      result: { meters: [], services: [{ slug: 'service-a' }] },
+      expected: true,
+    },
+    { description: 'null', result: null, expected: false },
+    { description: 'undefined', result: undefined, expected: false },
+  ])('returns $expected for $description', ({ result, expected }) => {
+    expect(hasQueryResults(result)).toBe(expected);
   });
 });
