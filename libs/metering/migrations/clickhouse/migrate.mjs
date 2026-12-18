@@ -41,6 +41,19 @@ function patchNumber(filename) {
   return Number(filename.split('_')[0]);
 }
 
+function assertUniqueNumbers(files) {
+  const seen = new Map();
+  for (const file of files) {
+    const number = patchNumber(file);
+    if (seen.has(number)) {
+      throw new Error(
+        `Migrations ${seen.get(number)} and ${file} have the same number`
+      );
+    }
+    seen.set(number, file);
+  }
+}
+
 const { level } = JSON.parse(
   await fs.readFile(path.join(migrationsDir, 'target-patch.json'), 'utf8')
 );
@@ -48,6 +61,7 @@ const { level } = JSON.parse(
 const patches = (await fs.readdir(migrationsDir))
   .filter((name) => /^\d{3}_.*\.sql$/.test(name))
   .sort();
+assertUniqueNumbers(patches);
 
 await run(`CREATE DATABASE IF NOT EXISTS ${database}`);
 await run(
